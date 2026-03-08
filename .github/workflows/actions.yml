@@ -1,0 +1,47 @@
+name: Security CI Pipeline
+
+# O workflow corre sempre que há um PR para a main
+on:
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  # 1. Deteção de Segredos (Secret Detection)
+  secret-scanning:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks (Procura passwords ou tokens hardcoded)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 2. Análise Estática (Static Analysis)
+  sast-gosec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Run Gosec Security Scanner
+        uses: securego/gosec@master
+        with:
+          args: ./... # Analisa todo o código Go à procura de SQL Injections, etc.
+
+  # 3. Scanning de Dependências (Dependency Vulnerability Scanning)
+  dependency-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Install Govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - name: Run Govulncheck
+        run: govulncheck ./... # Verifica se as bibliotecas que usamos têm falhas conhecidas

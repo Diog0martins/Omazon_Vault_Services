@@ -30,7 +30,7 @@ func LoadConfig() *Config {
 	dbPass := getEnv("DB_PASSWORD", "secret")
 	dbName := getEnv("DB_NAME", "storage_metadata")
 
-	postgres_cmd := "postgres://" + dbUser + ":" + dbPass + "@" + dbHost + ":" + dbPort + "/" + dbName
+	postgres_cmd := "postgres://" + dbUser + ":" + dbPass + "@" + dbHost + ":" + dbPort + "/" + dbName + "?sslmode=disable"
 
 	// Convert a string that should be bool
 	sslStr := getEnv("MINIO_USE_SSL", "false")

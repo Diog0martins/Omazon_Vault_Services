@@ -40,5 +40,8 @@ func main() {
 	r.GET("/health", api.GetHealthData)
 
 	// Start server on 0.0.0.0:8080
-	r.Run()
+	if err := r.Run(); err != nil {
+		// Catch server not running error
+		panic("Failed to start server: " + err.Error())
+	}
 }

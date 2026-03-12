@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"omazon-vault-services/server/internal/api"
+	"omazon-vault-services/server/internal/config"
 	"omazon-vault-services/server/internal/database"
 	"omazon-vault-services/server/internal/storage"
 
@@ -13,10 +14,11 @@ func main() {
 
 	// Start server and verify MinIO and postgres instances
 
-	// Establish postgres connection
-	postgres_cmd := "postgres://admin:SuperSecretPassword123@localhost:5432/storage_metadata"
+	//get credentials
+	cfg := config.LoadConfig()
 
-	err := database.InitDB(postgres_cmd)
+	// Establish postgres connection
+	err := database.InitDB(cfg.DBConnString)
 	if err != nil {
 		log.Println("Cannot connect to postgres:", err)
 	} else {
@@ -24,18 +26,12 @@ func main() {
 	}
 
 	// Establish minio connection
-	endpoint := "localhost:9000"
-	id := "admin"
-	key := "SuperSecretPassword123"
-	ssl := false
-
-	err = storage.InitMinIO(endpoint, id, key, ssl)
+	err = storage.InitMinIO(cfg.MinioEndpoint, cfg.MinioUser, cfg.MinioPassword, cfg.MinioUseSSL)
 	if err != nil {
 		log.Println("Cannot connect to MinIO:", err)
 	} else {
 		log.Println("[+] Connection established with MinIO")
 	}
-	// TAKE OUT HARDCODED CREDS
 
 	// Create a Gin router + middleware
 	r := gin.Default()

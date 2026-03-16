@@ -23,6 +23,12 @@ func main() {
 		log.Println("Cannot connect to postgres:", err)
 	} else {
 		log.Println("[+] Connection established with postgres")
+		err = database.CreateSchema()
+		if err != nil {
+			log.Fatalf("Falha ao criar tabelas na BD: %v", err)
+		} else {
+			log.Println("[+] Database schema verified")
+		}
 	}
 
 	// Establish minio connection
@@ -44,6 +50,26 @@ func main() {
 
 	// Create a Gin router + middleware
 	r := gin.Default()
+
+	r.GET("/health", api.GetHealthData)
+	r.GET("/auth/login", api.HandleLogin)
+	r.GET("/auth/callback", api.HandleCallback)
+
+	protected := r.Group("/api")
+	protected.Use(api.AuthMiddleware())
+
+	protected.GET("/ping", func(c *gin.Context) {
+		email, _ := c.Get("userEmail")
+
+		c.JSON(200, gin.H{
+			"message": "Bem-vindo ao Cofre Seguro do Omazon Vault!",
+			"user":    email,
+		})
+	})
+
+	if err := r.Run(":8080"); err != nil {
+		panic("Failed to start server: " + err.Error())
+	}
 
 	// Health Endpoint
 	r.GET("/health", api.GetHealthData)

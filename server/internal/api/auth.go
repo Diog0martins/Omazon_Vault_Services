@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 
+	"omazon-vault-services/server/internal/database"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
@@ -79,9 +81,17 @@ func HandleCallback(c *gin.Context) {
 		Email string `json:"email"`
 		Name  string `json:"name"`
 	}
+
 	if err := idToken.Claims(&profile); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Falha ao ler dados do utilizador"})
 		return
+	}
+
+	err = database.SaveUser(profile.Email, profile.Name)
+	if err != nil {
+		log.Printf(" Erro ao guardar utilizador na BD: %v", err)
+	} else {
+		log.Printf(" Utilizador %s guardado/atualizado na BD com sucesso!", profile.Email)
 	}
 
 	cliRedirectURL := "http://localhost:9999/?token=" + rawIDToken

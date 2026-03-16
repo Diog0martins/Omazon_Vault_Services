@@ -40,3 +40,27 @@ func HealthCheck() error {
 
 	return nil
 }
+
+func CreateSchema() error {
+	query := `
+	CREATE TABLE IF NOT EXISTS users (
+		id SERIAL PRIMARY KEY,
+		email VARCHAR(255) UNIQUE NOT NULL,
+		name VARCHAR(255) NOT NULL,
+		last_login TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+	);`
+
+	_, err := DBConn.Exec(query)
+	return err
+}
+
+func SaveUser(email, name string) error {
+	query := `
+	INSERT INTO users (email, name, last_login) 
+	VALUES ($1, $2, CURRENT_TIMESTAMP)
+	ON CONFLICT (email) DO UPDATE 
+	SET name = EXCLUDED.name, last_login = CURRENT_TIMESTAMP;`
+
+	_, err := DBConn.Exec(query, email, name)
+	return err
+}

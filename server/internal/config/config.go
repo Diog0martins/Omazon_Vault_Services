@@ -8,17 +8,20 @@ import (
 )
 
 type Config struct {
-	DBConnString  string
-	MinioEndpoint string
-	MinioUser     string
-	MinioPassword string
-	MinioUseSSL   bool
+	DBConnString       string
+	MinioEndpoint      string
+	MinioUser          string
+	MinioPassword      string
+	MinioUseSSL        bool
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
 }
 
 func LoadConfig() *Config {
 
 	// Try to load the .env file if existing
-	err := godotenv.Load()
+	err := godotenv.Load(".env")
 	if err != nil {
 		log.Println(".env file not found[Searching for Env. Variables in system]")
 	}
@@ -41,11 +44,14 @@ func LoadConfig() *Config {
 
 	// Return all the information fetched from .env
 	return &Config{
-		DBConnString:  postgres_cmd,
-		MinioEndpoint: getEnv("MINIO_ENDPOINT", "localhost:9000"),
-		MinioUser:     getEnv("MINIO_USER", "admin"),
-		MinioPassword: getEnv("MINIO_PASSWORD", "secret"),
-		MinioUseSSL:   useSSL,
+		DBConnString:       postgres_cmd,
+		MinioEndpoint:      getEnv("MINIO_ENDPOINT", "localhost:9000"),
+		MinioUser:          getEnv("MINIO_USER", "admin"),
+		MinioPassword:      getEnv("MINIO_PASSWORD", "secret"),
+		MinioUseSSL:        useSSL,
+		GoogleClientID:     getEnv("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: getEnv("GOOGLE_CLIENT_SECRET", ""),
+		GoogleRedirectURL:  getEnv("GOOGLE_REDIRECT_URL", "http://localhost:8080/auth/callback"),
 	}
 }
 

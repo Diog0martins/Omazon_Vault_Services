@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +18,7 @@ import (
 
 type Credentials struct {
 	Token string `json:"token"`
+	IsNew bool   `json:"is_new_user"`
 }
 
 func main() {
@@ -81,17 +85,24 @@ func pingAPI() {
 func login() {
 	fmt.Println(" A iniciar o processo de login no Omazon Vault...")
 
-	tokenChan := make(chan string)
+	// Agora precisamos de receber duas coisas do browser: o token e se é novo
+	type AuthResult struct {
+		Token string
+		IsNew bool
+	}
+	authChan := make(chan AuthResult)
 	srv := &http.Server{Addr: ":9999"}
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
+		isNewStr := r.URL.Query().Get("is_new") // O teu colega da API vai ter de enviar isto!
+
 		if token != "" {
 			fmt.Fprintf(w, "Login efetuado com sucesso! Podes fechar este separador e voltar ao teu terminal.")
-			tokenChan <- token
+			authChan <- AuthResult{Token: token, IsNew: (isNewStr == "true")}
 		} else {
 			fmt.Fprintf(w, "Erro: Token não recebido.")
-			tokenChan <- ""
+			authChan <- AuthResult{Token: "", IsNew: false}
 		}
 	})
 
@@ -104,20 +115,27 @@ func login() {
 	urlAPI := "http://localhost:8080/auth/login"
 	openBrowser(urlAPI)
 
-	token := <-tokenChan
+	result := <-authChan
+	srv.Shutdown(context.Background())
 
-	if token != "" {
+	if result.Token != "" {
 		fmt.Println("\n Login concluído com sucesso!")
-		if err := saveTokenLocally(token); err != nil {
+
+		if result.IsNew {
+			handleFirstTimeRegistration(result.Token)
+		} else {
+			fmt.Println(" Bem-vindo de volta! O teu Vault está pronto a usar.")
+		}
+
+		if err := saveTokenLocally(result.Token); err != nil {
 			fmt.Printf(" AVISO: Não foi possível guardar o token: %v\n", err)
 		} else {
 			fmt.Println(" Sessão guardada localmente em: credentials/session.json")
 		}
+		showInteractiveMenu()
 	} else {
 		fmt.Println("\n Falha no login. Nenhum token recebido.")
 	}
-
-	srv.Shutdown(context.Background())
 }
 
 func status() {
@@ -179,5 +197,117 @@ func openBrowser(url string) {
 	}
 	if err != nil {
 		fmt.Printf("Abre este link no browser: %s\n", url)
+	}
+}
+
+func handleFirstTimeRegistration(token string) {
+	fmt.Println("First time at Omazon Vault")
+
+	fmt.Print("Enter your Vault Password: ")
+	var password string
+	fmt.Scanln(&password)
+
+	// Random salt generation
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		log.Fatal("Erro ao gerar salt:", err)
+	}
+
+	// Key derivation with Argon2ID
+	mKey := DeriveMasterKey(password, salt)
+
+	// Key generation
+	priv, pub, err := GenerateX25519Keys()
+	if err != nil {
+		log.Fatal("Erro ao gerar chaves X25519:", err)
+	}
+
+	// Private key encryption
+	encPriv, err := EncryptPrivateKey(priv, mKey)
+	if err != nil {
+		log.Fatal("Erro ao proteger a chave privada:", err)
+	}
+
+	// Keys sent to Server
+	registerAtServer(token, pub, encPriv, salt)
+}
+
+func registerAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) {
+	fmt.Println("[*] A enviar dados seguros para o servidor...")
+
+	// Convert bytes to text
+	pubBase64 := base64.StdEncoding.EncodeToString(pub[:])
+	encPrivBase64 := base64.StdEncoding.EncodeToString(encPriv)
+	saltBase64 := base64.StdEncoding.EncodeToString(salt)
+
+	// Create JSON structure
+	payload := map[string]string{
+		"public_key":            pubBase64,
+		"encrypted_private_key": encPrivBase64,
+		"salt":                  saltBase64,
+	}
+
+	// Convert to real JSON
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		log.Fatal("Erro ao preparar os dados para envio:", err)
+	}
+
+	fmt.Println("\n[TESTE] JSON que vai ser enviado para a API:")
+	fmt.Println(string(jsonData))
+	fmt.Println("\n[TESTE] Parando por aqui porque a API ainda não existe.")
+	// Prepare http request
+	req, err := http.NewRequest("POST", "http://localhost:8080/api/register", bytes.NewBuffer(jsonData))
+	if err != nil {
+		log.Fatal("Erro ao criar pedido HTTP:", err)
+	}
+
+	// Add header
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	//Send the request
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Fatal("Erro ao contactar o servidor:", err)
+	}
+	defer resp.Body.Close()
+
+	// verify if server accept
+	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK {
+		fmt.Println("[+] SUCESSO! Chaves guardadas no servidor. O teu Vault está pronto a usar.")
+	} else {
+		fmt.Printf("[-] ERRO DO SERVIDOR: O servidor respondeu com o código %d\n", resp.StatusCode)
+	}
+}
+
+func showInteractiveMenu() {
+	for {
+		fmt.Println(" 1. Upload a File")
+		fmt.Println(" 2. Download a File")
+		fmt.Println(" 3. Session Status")
+		fmt.Println(" 4. Logout")
+
+		var choice string
+		fmt.Scanln(&choice)
+
+		switch choice {
+		case "1":
+			fmt.Println("\n[Em breve]")
+
+		case "2":
+			fmt.Println("\n[Em breve]")
+
+		case "3":
+			fmt.Println()
+			status()
+		case "4":
+			fmt.Println("\n A fechar o cofre... Até à próxima!")
+			logout()
+			return
+		default:
+			fmt.Println("\n Opção inválida. Tenta novamente.")
+		}
 	}
 }

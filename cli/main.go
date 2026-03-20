@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
+
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/term"
 )
 
 type Credentials struct {
@@ -113,6 +120,9 @@ func login() {
 		} else {
 			fmt.Println(" Sessão guardada localmente em: credentials/session.json")
 		}
+		email := getEmailFromJWT(token)
+		fmt.Printf(" Detetado utilizador: %s\n", email)
+		askForVaultPassword(email)
 	} else {
 		fmt.Println("\n Falha no login. Nenhum token recebido.")
 	}
@@ -180,4 +190,59 @@ func openBrowser(url string) {
 	if err != nil {
 		fmt.Printf("Abre este link no browser: %s\n", url)
 	}
+}
+
+func deriveMasterKey(password string, salt string) []byte {
+	time := uint32(1)
+	memory := uint32(64 * 1024)
+	threads := uint8(4)
+	keyLen := uint32(32)
+
+	return argon2.IDKey([]byte(password), []byte(salt), time, memory, threads, keyLen)
+}
+
+func askForVaultPassword(email string) {
+	fmt.Print("\n Introduza a sua Vault Password (Master Key): ")
+
+	bytePassword, err := term.ReadPassword(int(syscall.Stdin))
+	fmt.Println()
+
+	if err != nil {
+		fmt.Println(" Erro ao ler a password.")
+		return
+	}
+
+	fmt.Println(" A derivar a Master Key de forma segura (Argon2id)...")
+
+	masterKey := deriveMasterKey(string(bytePassword), email)
+
+	fmt.Println(" Master Key gerada com sucesso!")
+	fmt.Printf(" Chave Derivada (amostra parcial): %s...\n", hex.EncodeToString(masterKey)[:16])
+	fmt.Println(" (Aviso: A chave vai desaparecer assim que este comando terminar).")
+}
+
+func getEmailFromJWT(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "unknown_user"
+	}
+
+	payload := parts[1]
+	if l := len(payload) % 4; l > 0 {
+		payload += strings.Repeat("=", 4-l)
+	}
+
+	decoded, err := base64.URLEncoding.DecodeString(payload)
+	if err != nil {
+		return "unknown_user"
+	}
+
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if err := json.Unmarshal(decoded, &claims); err != nil {
+		return "unknown_user"
+	}
+
+	return claims.Email
 }

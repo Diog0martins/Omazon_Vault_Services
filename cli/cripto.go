@@ -2,11 +2,13 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"io"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/curve25519"
+	"golang.org/x/crypto/hkdf"
 )
 
 // Generates a key pair
@@ -16,7 +18,7 @@ func GenerateX25519Keys() (priv, pub [32]byte, err error) {
 		return priv, pub, err
 	}
 
-	// Deriva a chave pública na curva X25519
+	// Derive the public key
 	curve25519.ScalarBaseMult(&pub, &priv)
 	return priv, pub, nil
 }
@@ -28,18 +30,74 @@ func DeriveMasterKey(password string, salt []byte) []byte {
 }
 
 func EncryptPrivateKey(privKey [32]byte, masterKey []byte) ([]byte, error) {
-	// Usamos o algoritmo de Criptografia Simétrica definido no Ponto 7 do PDF
+
 	aead, err := chacha20poly1305.NewX(masterKey)
 	if err != nil {
 		return nil, err
 	}
 
-	// XChaCha20 exige um nonce (número aleatório) de 24 bytes
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, err
 	}
 
-	// Retorna o pacote encriptado (Nonce + Chave Cifrada + Tag de Integridade)
 	return aead.Seal(nonce, nonce, privKey[:], nil), nil
+}
+
+func EncryptFileContent(fileContent []byte, dek []byte) ([]byte, error) {
+	aead, err := chacha20poly1305.NewX(dek)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, err
+	}
+
+	return aead.Seal(nonce, nonce, fileContent, nil), nil
+}
+
+func GenerateDEK() ([]byte, error) {
+	dek := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, dek); err != nil {
+		return nil, err
+	}
+	return dek, nil
+}
+
+func EncryptDEKWithPublicKey(dek []byte, userPubKey [32]byte) ([]byte, error) {
+
+	var ephPriv, ephPub [32]byte
+	if _, err := io.ReadFull(rand.Reader, ephPriv[:]); err != nil {
+		return nil, err
+	}
+	curve25519.ScalarBaseMult(&ephPub, &ephPriv)
+
+	sharedSecret, err := curve25519.X25519(ephPriv[:], userPubKey[:])
+	if err != nil {
+		return nil, err
+	}
+
+	kdf := hkdf.New(sha256.New, sharedSecret, nil, nil)
+	wrapKey := make([]byte, 32)
+	if _, err := io.ReadFull(kdf, wrapKey); err != nil {
+		return nil, err
+	}
+
+	aead, err := chacha20poly1305.NewX(wrapKey)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, err
+	}
+
+	encryptedDEK := aead.Seal(nonce, nonce, dek, nil)
+
+	finalPayload := append(ephPub[:], encryptedDEK...)
+
+	return finalPayload, nil
 }

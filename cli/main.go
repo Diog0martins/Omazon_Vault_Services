@@ -14,11 +14,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"github.com/sqweek/dialog"
 )
 
 type Credentials struct {
-	Token string `json:"token"`
-	IsNew bool   `json:"is_new_user"`
+	Token            string `json:"token"`
+	IsNew            bool   `json:"is_new_user"`
+	PublicKey        string `json:"public_key"`
+	EncryptedPrivKey string `json:"encrypted_private_key"`
+	Salt             string `json:"salt"`
 }
 
 func main() {
@@ -85,7 +90,6 @@ func pingAPI() {
 func login() {
 	fmt.Println(" A iniciar o processo de login no Omazon Vault...")
 
-	// Agora precisamos de receber duas coisas do browser: o token e se é novo
 	type AuthResult struct {
 		Token string
 		IsNew bool
@@ -95,7 +99,7 @@ func login() {
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
-		isNewStr := r.URL.Query().Get("is_new") // O teu colega da API vai ter de enviar isto!
+		isNewStr := r.URL.Query().Get("is_new")
 
 		if token != "" {
 			fmt.Fprintf(w, "Login efetuado com sucesso! Podes fechar este separador e voltar ao teu terminal.")
@@ -230,6 +234,18 @@ func handleFirstTimeRegistration(token string) {
 
 	// Keys sent to Server
 	registerAtServer(token, pub, encPriv, salt)
+
+	creds := Credentials{
+		Token:            token,
+		PublicKey:        base64.StdEncoding.EncodeToString(pub[:]),
+		EncryptedPrivKey: base64.StdEncoding.EncodeToString(encPriv),
+		Salt:             base64.StdEncoding.EncodeToString(salt),
+	}
+
+	credDir := "credentials"
+	os.MkdirAll(credDir, 0700)
+	data, _ := json.MarshalIndent(creds, "", "  ")
+	os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
 }
 
 func registerAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) {
@@ -286,28 +302,156 @@ func showInteractiveMenu() {
 	for {
 		fmt.Println(" 1. Upload a File")
 		fmt.Println(" 2. Download a File")
-		fmt.Println(" 3. Session Status")
-		fmt.Println(" 4. Logout")
+		fmt.Println(" 3. Share Files")
+		fmt.Println(" 4. Session Status")
+		fmt.Println(" 5. Logout")
 
 		var choice string
 		fmt.Scanln(&choice)
 
 		switch choice {
 		case "1":
-			fmt.Println("\n[Em breve]")
+			uploadFile()
 
 		case "2":
 			fmt.Println("\n[Em breve]")
 
 		case "3":
+			fmt.Println("\n[Em breve]")
+
+		case "4":
 			fmt.Println()
 			status()
-		case "4":
-			fmt.Println("\n A fechar o cofre... Até à próxima!")
+
+		case "5":
+			fmt.Println("\n Thanks for using Omazon Vault.")
 			logout()
 			return
 		default:
-			fmt.Println("\n Opção inválida. Tenta novamente.")
+			fmt.Println("\n Invalid Option!")
 		}
 	}
+}
+
+func uploadFile() {
+	fmt.Println("Upload a File")
+
+	filePath, err := dialog.File().Title("Omazon Vault: Chosse a file").Load()
+	if err != nil {
+		fmt.Println(" No file selected.")
+		return
+	}
+
+	fmt.Printf("Selected File: %s\n", filePath)
+
+	fileContent, err := os.ReadFile(filePath)
+	if err != nil {
+		fmt.Printf("Error reading the file: %v\n", err)
+		return
+	}
+
+	dek, err := GenerateDEK()
+	if err != nil {
+		fmt.Printf("Error generating  DEK: %v\n", err)
+		return
+	}
+
+	encryptedContent, err := EncryptFileContent(fileContent, dek)
+	if err != nil {
+		fmt.Printf("Error encrypting the file: %v\n", err)
+		return
+	}
+
+	myPubKey := getMyPublicKey()
+	protectedDEK, err := EncryptDEKWithPublicKey(dek, myPubKey)
+	if err != nil {
+		fmt.Printf(" Error proteting the DEK: %v\n", err)
+		return
+	}
+
+	fileBase64 := base64.StdEncoding.EncodeToString(encryptedContent)
+	dekBase64 := base64.StdEncoding.EncodeToString(protectedDEK)
+
+	payload := map[string]string{
+
+		"file_data":     fileBase64,
+		"encrypted_dek": dekBase64,
+	}
+
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		fmt.Printf(" Error on JSON: %v\n", err)
+		return
+	}
+
+	token := getSessionToken()
+	if token == "" {
+		fmt.Println("First you need to do a login!")
+		return
+	}
+
+	req, err := http.NewRequest("POST", "http://localhost:8080/api/upload", bytes.NewBuffer(jsonData))
+	if err != nil {
+		fmt.Printf("Error on the request: %v\n", err)
+		return
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Printf(" API is offline: (%v)\n", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
+		fmt.Println("File uploaded with success")
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		fmt.Printf(" Server Error (Código %d): %s\n", resp.StatusCode, string(body))
+	}
+}
+
+func getMyPublicKey() [32]byte {
+	var pubKey [32]byte
+
+	filePath := filepath.Join("credentials", "session.json")
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		fmt.Println("Error reading JSON.")
+		return pubKey
+	}
+
+	var creds Credentials
+	if err := json.Unmarshal(data, &creds); err != nil {
+		fmt.Println("Error session.json")
+		return pubKey
+	}
+
+	pubBytes, err := base64.StdEncoding.DecodeString(creds.PublicKey)
+	if err != nil || len(pubBytes) != 32 {
+		fmt.Println("Error: you don't have a private key")
+		return pubKey
+	}
+
+	copy(pubKey[:], pubBytes)
+	return pubKey
+}
+
+func getSessionToken() string {
+	filePath := filepath.Join("credentials", "session.json")
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return ""
+	}
+
+	var creds Credentials
+	if err := json.Unmarshal(data, &creds); err != nil {
+		return ""
+	}
+
+	return creds.Token
 }

@@ -51,7 +51,8 @@ func CreateSchema() error {
         email VARCHAR(255) UNIQUE NOT NULL,
         public_key TEXT NOT NULL,                
         encrypted_private_key TEXT NOT NULL,                                           
-        role VARCHAR(50) DEFAULT 'user',           
+        role VARCHAR(50) DEFAULT 'user',
+        salt TEXT NOT NULL,           
         created_at TIMESTAMP(0) DEFAULT CURRENT_TIMESTAMP(0)
     );
 

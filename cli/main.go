@@ -26,6 +26,11 @@ type Credentials struct {
 	Salt             string `json:"salt"`
 }
 
+type DownloadResponse struct {
+	EncryptedDEK string   `json:"encrypted_dek"`
+	Chunks       []string `json:"chunks"`
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Println("Uso: go run cli/main.go <comando>")
@@ -314,7 +319,7 @@ func showInteractiveMenu() {
 			uploadFile()
 
 		case "2":
-			fmt.Println("\n[Em breve]")
+			downloadFile()
 
 		case "3":
 			fmt.Println("\n[Em breve]")
@@ -334,85 +339,102 @@ func showInteractiveMenu() {
 }
 
 func uploadFile() {
-	fmt.Println("Upload a File")
+	fmt.Println("UPLOAD File")
 
-	filePath, err := dialog.File().Title("Omazon Vault: Chosse a file").Load()
+	filePath, err := dialog.File().Title("Omazon Vault: Choose a file").Load()
 	if err != nil {
 		fmt.Println(" No file selected.")
 		return
 	}
 
-	fmt.Printf("Selected File: %s\n", filePath)
-
-	fileContent, err := os.ReadFile(filePath)
+	file, err := os.Open(filePath)
 	if err != nil {
-		fmt.Printf("Error reading the file: %v\n", err)
+		fmt.Printf(" Error opening the file: %v\n", err)
 		return
 	}
+	defer file.Close()
 
-	dek, err := GenerateDEK()
-	if err != nil {
-		fmt.Printf("Error generating  DEK: %v\n", err)
-		return
-	}
-
-	encryptedContent, err := EncryptFileContent(fileContent, dek)
-	if err != nil {
-		fmt.Printf("Error encrypting the file: %v\n", err)
-		return
-	}
-
+	dek, _ := GenerateDEK()
 	myPubKey := getMyPublicKey()
-	protectedDEK, err := EncryptDEKWithPublicKey(dek, myPubKey)
-	if err != nil {
-		fmt.Printf(" Error proteting the DEK: %v\n", err)
-		return
-	}
-
-	fileBase64 := base64.StdEncoding.EncodeToString(encryptedContent)
+	protectedDEK, _ := EncryptDEKWithPublicKey(dek, myPubKey)
 	dekBase64 := base64.StdEncoding.EncodeToString(protectedDEK)
 
-	payload := map[string]string{
+	fileName := filepath.Base(filePath)
+	encryptedName, _ := EncryptFileContent([]byte(fileName), dek)
+	nameBase64 := base64.StdEncoding.EncodeToString(encryptedName)
 
-		"file_data":     fileBase64,
-		"encrypted_dek": dekBase64,
-	}
-
-	jsonData, err := json.Marshal(payload)
-	if err != nil {
-		fmt.Printf(" Error on JSON: %v\n", err)
-		return
-	}
+	const chunkSize = 1024 * 1024
+	buffer := make([]byte, chunkSize)
+	chunkIndex := 0
 
 	token := getSessionToken()
 	if token == "" {
-		fmt.Println("First you need to do a login!")
+		fmt.Println(" First you need to login!")
 		return
 	}
 
-	req, err := http.NewRequest("POST", "http://localhost:8080/api/upload", bytes.NewBuffer(jsonData))
-	if err != nil {
-		fmt.Printf("Error on the request: %v\n", err)
-		return
+	fmt.Printf("[*] Uploading %s in chunks...\n", fileName)
+
+	for {
+		bytesRead, err := file.Read(buffer)
+		isLast := (err == io.EOF)
+
+		var contentToEncrypt []byte
+		var paddingUsed int = 0
+
+		if isLast {
+
+			finalBlock := make([]byte, chunkSize)
+			copy(finalBlock, buffer[:bytesRead])
+
+			paddingUsed = chunkSize - bytesRead
+			finalBlock[chunkSize-1] = byte(paddingUsed)
+
+			contentToEncrypt = finalBlock
+		} else {
+			contentToEncrypt = buffer[:bytesRead]
+		}
+
+		encryptedChunk, _ := EncryptFileContent(contentToEncrypt, dek)
+
+		payload := map[string]interface{}{
+			"encrypted_name": nameBase64,
+			"chunk_data":     base64.StdEncoding.EncodeToString(encryptedChunk),
+			"encrypted_dek":  dekBase64,
+			"chunk_index":    chunkIndex,
+			"is_last":        isLast,
+		}
+
+		success := sendChunkToAPI(payload, token)
+		if !success {
+			fmt.Println("\n Upload failed during chunk transmission.")
+			return
+		}
+
+		if isLast {
+			break
+		}
+		chunkIndex++
+		fmt.Printf("\r[*] Sent chunk %d...", chunkIndex)
 	}
 
+	fmt.Println("\n File uploaded with success (Size obfuscated)!")
+}
+
+func sendChunkToAPI(payload map[string]interface{}, token string) bool {
+	jsonData, _ := json.Marshal(payload)
+
+	req, _ := http.NewRequest("POST", "http://localhost:8080/api/upload", bytes.NewBuffer(jsonData))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
-	if err != nil {
-		fmt.Printf(" API is offline: (%v)\n", err)
-		return
+	if err != nil || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated) {
+		return false
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
-		fmt.Println("File uploaded with success")
-	} else {
-		body, _ := io.ReadAll(resp.Body)
-		fmt.Printf(" Server Error (Código %d): %s\n", resp.StatusCode, string(body))
-	}
+	return true
 }
 
 func getMyPublicKey() [32]byte {
@@ -454,4 +476,107 @@ func getSessionToken() string {
 	}
 
 	return creds.Token
+}
+
+func downloadFile() {
+	fmt.Println("\n DOWNLOAD File ")
+
+	fmt.Print("File ID: ")
+	var fileID string
+	fmt.Scanln(&fileID)
+
+	token := getSessionToken()
+	url := fmt.Sprintf("http://localhost:8080/api/download/%s", fileID)
+
+	req, _ := http.NewRequest("GET", url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		fmt.Println(" Error contacting API")
+		return
+	}
+	defer resp.Body.Close()
+
+	var responseData struct {
+		EncryptedDEK string   `json:"encrypted_dek"`
+		Chunks       []string `json:"chunks"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&responseData); err != nil {
+		fmt.Printf(" Error reading Server data: %v\n", err)
+		return
+	}
+
+	fmt.Print("\nVault Password: ")
+	var password string
+	fmt.Scanln(&password)
+
+	creds, _ := loadLocalCredentials()
+	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
+	masterKey := DeriveMasterKey(password, saltBytes)
+	encPrivBytes, _ := base64.StdEncoding.DecodeString(creds.EncryptedPrivKey)
+	privKey, err := DecryptPrivateKey(encPrivBytes, masterKey)
+	if err != nil {
+		fmt.Println(" Incorrect Password!")
+		return
+	}
+
+	savePath, err := dialog.File().Title("Guardar ficheiro").Save()
+	if err != nil {
+		fmt.Println(" Download Cancelled.")
+		return
+	}
+
+	outFile, err := os.Create(savePath)
+	if err != nil {
+		fmt.Printf(" Error creating file: %v\n", err)
+		return
+	}
+	defer outFile.Close()
+
+	dekEncBytes, _ := base64.StdEncoding.DecodeString(responseData.EncryptedDEK)
+	dek, err := DecryptDEKWithPrivateKey(dekEncBytes, privKey)
+	if err != nil {
+		fmt.Println("Error to decipher.")
+		return
+	}
+
+	for i, chunkBase64 := range responseData.Chunks {
+		isLast := (i == len(responseData.Chunks)-1)
+
+		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkBase64)
+
+		decryptedChunk, err := DecryptFileContent(chunkEncBytes, dek)
+		if err != nil {
+			fmt.Printf(" Chunk Error %d\n", i)
+			return
+		}
+
+		if isLast {
+			paddingSize := int(decryptedChunk[len(decryptedChunk)-1])
+			realDataSize := len(decryptedChunk) - paddingSize
+
+			if realDataSize < 0 {
+				realDataSize = 0
+			}
+
+			decryptedChunk = decryptedChunk[:realDataSize]
+		}
+
+		outFile.Write(decryptedChunk)
+	}
+
+	fmt.Println("File transferred!")
+}
+
+func loadLocalCredentials() (Credentials, error) {
+	var creds Credentials
+	data, err := os.ReadFile(filepath.Join("credentials", "session.json"))
+	if err != nil {
+		return creds, err
+	}
+	err = json.Unmarshal(data, &creds)
+	return creds, err
 }

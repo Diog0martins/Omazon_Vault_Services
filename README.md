@@ -7,28 +7,107 @@
 </p>
 
 ---
+## 📖 Overview
+
+Omazon Vault Services is a secure, Zero-Knowledge file storage application. It features end-to-end encryption (E2EE) using XChaCha20-Poly1305 and X25519, local key derivation via Argon2id, and strict logical separation between tenants. Authentication is handled via Google OpenID Connect (OIDC).
+
+## 📋 Prerequisites
+
+Before you begin, ensure you have the following installed on your system:
+
+* **Go:** Version 1.26 or higher
+* **Docker:** Docker Engine and Docker Compose
+* **Git:** For version control
+* **Google Cloud Console Account:** To generate OIDC credentials (Client ID and Secret)
+
+## ⚙️ Configuration
+
+The system requires environment variables to configure the Database (PostgreSQL), Storage (MinIO), and Google OIDC. 
+
+Create a `.env` file in the root directory of the project and paste the following template, replacing the placeholders with your actual values:
+
+```env
+# Google OIDC Configuration
+GOOGLE_CLIENT_ID="your-google-client-id.apps.googleusercontent.com"
+GOOGLE_CLIENT_SECRET="your-google-client-secret"
+GOOGLE_REDIRECT_URL="http://localhost:8080/auth/callback"
+
+# Database Configuration (PostgreSQL)
+DB_HOST="127.0.0.1"
+DB_PORT="5433"
+DB_USER="admin"
+DB_PASSWORD="your-secure-db-password"
+DB_NAME="storage_metadata"
+
+# Storage Configuration (MinIO)
+MINIO_ENDPOINT="localhost:9000"
+MINIO_USER="admin"
+MINIO_PASSWORD="your-secure-minio-password"
+MINIO_USE_SSL="false"
+
+# API Server Configuration
+PORT="8080"
+```
+_NOTE: Ensure your passwords match in the `.env` file before starting the Docker containers for the first time._
+
+---
 
 ## 💻 Usage
 
 To run the system, you must start the components in the specific order: **Containers** $\rightarrow$ **Server** $\rightarrow$ **Client**.
 
-### 1\. Start the Containers
+### 1\. Start the Infrastructure (Docker)
+
+Initialize the PostgreSQL database and MinIO storage containers. Ensure your Docker daemon is running.
 
 ```bash
-docker-compose up -d
+# Clean up any existing volumes (optional, for a fresh start)
+docker-compose -f deploy/docker-compose.yml down -v
 ```
-
-### 2\. Start the Server
-
 
 ```bash
-go run server/cmd/api/main.go 
+# Start the containers in detached mode using the .env file
+docker-compose --env-file .env -f deploy/docker-compose.yml up -d
 ```
 
-### 3\. Start Client
+### 2\. Start the API Server
 
+Once the containers are up and running, start the Go backend server. The server will automatically connect to the database, verify the schema, and connect to MinIO.
 
 ```bash
-not implemented
+go run server/cmd/api/main.go
 ```
 
+You should see logs confirming connections to PostgreSQL and MinIO, and the server listening on port 8080.
+
+### 3\. Start the Client (CLI)
+
+Open a new terminal window (keep the server running in the previous one). Start the interactive Command Line Interface to interact with the Vault.
+
+```bash
+go run ./cli login
+```
+
+This command will trigger the Google OIDC login flow in your web browser. Upon successful authentication, return to the terminal. You will be prompted to enter your Vault Password to derive your secure Master Key in RAM.
+
+Once logged in, you will have access to the Interactive Menu:
+
+```go
+--- OMAZON VAULT ---
+ 1. Upload a File
+ 2. Download a File
+ 3. Share Files with User
+ 4. Share Anonymous link
+ 5. List Files
+ 6. Delete File
+ 7. Session Status
+ 8. Logout
+>
+```
+---
+
+### 🛡️ Security Note
+
+- **Zero-Knowledge Architecture**: Your Vault Password is never sent to the server. Cryptographic keys are generated and used exclusively in your machine's RAM.
+
+- **Session Management**: Your session token is stored locally in the `credentials/session.json` file. Ensure this directory is kept secure and ignored in your `.gitignore`.

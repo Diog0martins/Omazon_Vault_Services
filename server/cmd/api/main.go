@@ -12,26 +12,30 @@ import (
 
 func main() {
 
-	// Start server and verify MinIO and postgres instances
-
-	//get credentials
+	// Load configuration (environment variables, .env, etc.)
 	cfg := config.LoadConfig()
 
-	// Establish postgres connection
+	// ---------------------------
+	// Initialize PostgreSQL
+	// ---------------------------
 	err := database.InitDB(cfg.DBConnString)
 	if err != nil {
-		log.Println("Cannot connect to postgres:", err)
+		log.Println("Cannot connect to PostgreSQL:", err)
 	} else {
-		log.Println("[+] Connection established with postgres")
+		log.Println("[+] Connection established with PostgreSQL")
+
+		// Ensure database schema exists (tables, etc.)
 		err = database.CreateSchema()
 		if err != nil {
-			log.Fatalf("Falha ao criar tabelas na BD: %v", err)
+			log.Fatalf("Failed to create database schema: %v", err)
 		} else {
 			log.Println("[+] Database schema verified")
 		}
 	}
 
-	// Establish minio connection
+	// ---------------------------
+	// Initialize MinIO
+	// ---------------------------
 	err = storage.InitMinIO(cfg.MinioEndpoint, cfg.MinioUser, cfg.MinioPassword, cfg.MinioUseSSL)
 	if err != nil {
 		log.Println("Cannot connect to MinIO:", err)
@@ -39,46 +43,47 @@ func main() {
 		log.Println("[+] Connection established with MinIO")
 	}
 
-	// Initialize OIDC with Google
+	// ---------------------------
+	// Initialize OIDC (Google)
+	// ---------------------------
 	if cfg.GoogleClientID == "" || cfg.GoogleClientSecret == "" {
-		log.Fatal("ERRO: Credenciais do Google OIDC não encontradas no .env")
+		log.Fatal("ERROR: Google OIDC credentials not found in .env")
 	}
+
 	err = api.InitOIDC(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	if err != nil {
-		log.Fatalf("Falha ao inicializar OIDC: %v", err)
+		log.Fatalf("Failed to initialize OIDC: %v", err)
 	}
 
-	// Create a Gin router + middleware
+	// ---------------------------
+	// Create Gin router
+	// ---------------------------
 	r := gin.Default()
 
+	// Public endpoints
 	r.GET("/health", api.GetHealthData)
 	r.GET("/auth/login", api.HandleLogin)
 	r.GET("/auth/callback", api.HandleCallback)
 
+	// ---------------------------
+	// Protected routes (require authentication)
+	// ---------------------------
 	protected := r.Group("/api")
 	protected.Use(api.AuthMiddleware())
 
 	protected.GET("/ping", func(c *gin.Context) {
+		// Retrieve user email set by the middleware
 		email, _ := c.Get("userEmail")
 
 		c.JSON(200, gin.H{
-			"message": "Bem-vindo ao Cofre Seguro do Omazon Vault!",
+			"message": "Welcome to the Omazon Vault Secure Storage!",
 			"user":    email,
 		})
 	})
 
-	if err := r.Run(":8080"); err != nil {
-		panic("Failed to start server: " + err.Error())
-	}
-
-	// Health Endpoint
-	r.GET("/health", api.GetHealthData)
-
-	// Authentication Endpoints
-	r.GET("/auth/login", api.HandleLogin)
-	r.GET("/auth/callback", api.HandleCallback)
-
-	// Start server on 0.0.0.0:8080
+	// ---------------------------
+	// Start HTTP server
+	// ---------------------------
 	if err := r.Run(":8080"); err != nil {
 		panic("Failed to start server: " + err.Error())
 	}

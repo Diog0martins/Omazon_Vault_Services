@@ -13,46 +13,53 @@ import (
 	"path/filepath"
 )
 
+// PingAPI sends a test request to the protected /api/ping endpoint
+// using the locally stored session token.
 func PingAPI() {
 	filePath := filepath.Join("credentials", "session.json")
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		fmt.Println("ERRO: Não tem sessão iniciada.")
+		fmt.Println("ERROR: No active session found.")
 		return
 	}
 
 	var creds auth.Credentials
 	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println("ERRO: Erro ao ler as credenciais.")
+		fmt.Println("ERROR: Failed to read credentials.")
 		return
 	}
 
+	// Create a request to the protected API endpoint.
 	req, err := http.NewRequest("GET", "http://localhost:8080/api/ping", nil)
 	if err != nil {
 		log.Fatal(err)
 	}
 
+	// Attach the bearer token so the server can authenticate the user.
 	req.Header.Add("Authorization", "Bearer "+creds.Token)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Fatalf("Erro ao contactar a API: %v", err)
+		log.Fatalf("Error contacting the API: %v", err)
 	}
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == 200 {
-		fmt.Println(" SUCESSO! Acesso concedido à API!")
-		fmt.Println("Resposta da API:", string(body))
+	if resp.StatusCode == http.StatusOK {
+		fmt.Println("SUCCESS! Access granted to the API.")
+		fmt.Println("API response:", string(body))
 	} else {
-		fmt.Printf(" ACESSO NEGADO (Código %d): %s\n", resp.StatusCode, string(body))
+		fmt.Printf("ACCESS DENIED (Code %d): %s\n", resp.StatusCode, string(body))
 	}
 }
 
+// SendChunkToAPI sends a file chunk payload to the server.
+// It returns true if the request succeeds with status 200 or 201.
 func SendChunkToAPI(payload map[string]interface{}, token string) bool {
 	jsonData, _ := json.Marshal(payload)
 
+	// Create the HTTP request containing the chunk data.
 	req, _ := http.NewRequest("POST", "http://localhost:8080/api/file", bytes.NewBuffer(jsonData))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -63,55 +70,48 @@ func SendChunkToAPI(payload map[string]interface{}, token string) bool {
 		return false
 	}
 	defer resp.Body.Close()
+
 	return true
 }
 
+// RegisterAtServer sends the user's cryptographic material to the server
+// during the registration process.
 func RegisterAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) {
-	fmt.Println("[*] A enviar dados seguros para o servidor...")
+	fmt.Println(" Sending secure data to the server...")
 
-	// Convert bytes to text
 	pubBase64 := base64.StdEncoding.EncodeToString(pub[:])
 	encPrivBase64 := base64.StdEncoding.EncodeToString(encPriv)
 	saltBase64 := base64.StdEncoding.EncodeToString(salt)
 
-	// Create JSON structure
 	payload := map[string]string{
 		"public_key":            pubBase64,
 		"encrypted_private_key": encPrivBase64,
 		"salt":                  saltBase64,
 	}
 
-	// Convert to real JSON
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
-		log.Fatal("Erro ao preparar os dados para envio:", err)
+		log.Fatal("Error preparing data:", err)
 	}
 
-	fmt.Println("\n[TESTE] JSON que vai ser enviado para a API:")
-	fmt.Println(string(jsonData))
-	fmt.Println("\n[TESTE] Parando por aqui porque a API ainda não existe.")
-	// Prepare http request
 	req, err := http.NewRequest("POST", "http://localhost:8080/api/register", bytes.NewBuffer(jsonData))
 	if err != nil {
-		log.Fatal("Erro ao criar pedido HTTP:", err)
+		log.Fatal("Error creating HTTP request:", err)
 	}
 
-	// Add header
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	//Send the request
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Fatal("Erro ao contactar o servidor:", err)
+		log.Fatal("Error contacting the server:", err)
 	}
 	defer resp.Body.Close()
 
-	// verify if server accept
 	if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK {
-		fmt.Println("[+] SUCESSO! Chaves guardadas no servidor. O teu Vault está pronto a usar.")
+		fmt.Println(" SUCCESS! Keys saved on the server. Your Vault is ready.")
 	} else {
-		fmt.Printf("[-] ERRO DO SERVIDOR: O servidor respondeu com o código %d\n", resp.StatusCode)
+		fmt.Printf(" SERVER ERROR: The server responded with status code %d\n", resp.StatusCode)
 	}
 }

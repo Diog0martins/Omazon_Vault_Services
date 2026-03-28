@@ -1,1 +1,44 @@
 package handlers
+
+import (
+	"fmt"
+	"net/http"
+	"omazon-vault-services/cli/internal/auth"
+)
+
+func DeleteFile() {
+	fmt.Println("\n--- DELETE FILE ---")
+
+	fmt.Print("Enter the File ID to delete: ")
+	var fileID string
+	fmt.Scanln(&fileID)
+
+	if fileID == "" {
+		fmt.Println(" Action cancelled.")
+		return
+	}
+
+	token := auth.GetSessionToken()
+	if token == "" {
+		fmt.Println(" Error: You need to login first.")
+		return
+	}
+
+	url := fmt.Sprintf("http://localhost:8080/api/files/%s", fileID)
+	req, _ := http.NewRequest("DELETE", url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(" Error contacting the server.")
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK {
+		fmt.Println(" File successfully deleted from Omazon Vault!")
+	} else {
+		fmt.Printf(" Failed to delete. The file might not exist or you lack permission (Status Code: %d)\n", resp.StatusCode)
+	}
+}

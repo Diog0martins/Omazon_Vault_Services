@@ -18,14 +18,18 @@ import (
 
 func ShowInteractiveMenu() {
 	for {
+		fmt.Println("\n--- OMAZON VAULT ---")
 		fmt.Println(" 1. Upload a File")
 		fmt.Println(" 2. Download a File")
 		fmt.Println(" 3. Share Files with User")
-		fmt.Println(" 4. Share Anonimous link")
-		fmt.Println(" 5. Session Status")
-		fmt.Println(" 6. Logout")
+		fmt.Println(" 4. Share Anonymous link")
+		fmt.Println(" 5. List Files")
+		fmt.Println(" 6. Delete File")
+		fmt.Println(" 7. Session Status")
+		fmt.Println(" 8. Logout")
 
 		var choice string
+		fmt.Print("> ")
 		fmt.Scanln(&choice)
 
 		switch choice {
@@ -37,16 +41,25 @@ func ShowInteractiveMenu() {
 
 		case "3":
 			handlers.CreateShareLinkForUser()
+
 		case "4":
+			fmt.Println(" In development...")
 
 		case "5":
+			handlers.ListFiles()
+
+		case "6":
+			handlers.DeleteFile()
+
+		case "7":
 			fmt.Println()
 			auth.Status()
 
-		case "6":
+		case "8":
 			fmt.Println("\n Thanks for using Omazon Vault.")
 			auth.Logout()
 			return
+
 		default:
 			fmt.Println("\n Invalid Option!")
 		}
@@ -56,14 +69,13 @@ func ShowInteractiveMenu() {
 func HandleFirstTimeRegistration(token string) {
 	fmt.Println("First time at Omazon Vault")
 
-	fmt.Print("Enter your Vault Password: ")
-	var password string
-	fmt.Scanln(&password)
+	// Use secure password reading instead of Scanln
+	password := auth.ReadPasswordSecurely("Enter your Vault Password: ")
 
 	// Random salt generation
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
-		log.Fatal("Erro ao gerar salt:", err)
+		log.Fatal("Error generating salt:", err)
 	}
 
 	// Key derivation with Argon2ID
@@ -72,13 +84,13 @@ func HandleFirstTimeRegistration(token string) {
 	// Key generation
 	priv, pub, err := crypto.GenerateX25519Keys()
 	if err != nil {
-		log.Fatal("Erro ao gerar chaves X25519:", err)
+		log.Fatal("Error generating X25519 keys:", err)
 	}
 
 	// Private key encryption
 	encPriv, err := crypto.EncryptPrivateKey(priv, mKey)
 	if err != nil {
-		log.Fatal("Erro ao proteger a chave privada:", err)
+		log.Fatal("Error protecting private key:", err)
 	}
 
 	// Keys sent to Server
@@ -98,7 +110,7 @@ func HandleFirstTimeRegistration(token string) {
 }
 
 func Login() {
-	fmt.Println(" A iniciar o processo de login no Omazon Vault...")
+	fmt.Println(" Starting login process for Omazon Vault...")
 
 	type AuthResult struct {
 		Token string
@@ -107,22 +119,50 @@ func Login() {
 	authChan := make(chan AuthResult)
 	srv := &http.Server{Addr: ":9999"}
 
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	/* 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
 		isNewStr := r.URL.Query().Get("is_new")
 
 		if token != "" {
-			fmt.Fprintf(w, "Login efetuado com sucesso! Podes fechar este separador e voltar ao teu terminal.")
+			fmt.Fprintf(w, "Login successful! You can close this tab and return to your terminal.")
 			authChan <- AuthResult{Token: token, IsNew: (isNewStr == "true")}
 		} else {
-			fmt.Fprintf(w, "Erro: Token não recebido.")
+			fmt.Fprintf(w, "Error: Token not received.")
+			authChan <- AuthResult{Token: "", IsNew: false}
+		}
+	}) */
+
+	// Start the HTTP server in a separate goroutine to handle the callback from the browser.
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Only accept POST requests
+		if r.Method != http.MethodPost {
+			fmt.Fprintf(w, "Invalid request method. Expected POST.")
+			authChan <- AuthResult{Token: "", IsNew: false}
+			return
+		}
+
+		// Parse the form data
+		if err := r.ParseForm(); err != nil {
+			fmt.Fprintf(w, "Error parsing form data.")
+			authChan <- AuthResult{Token: "", IsNew: false}
+			return
+		}
+
+		token := r.FormValue("token")
+		isNewStr := r.FormValue("is_new")
+
+		if token != "" {
+			fmt.Fprintf(w, "Login successful! You can close this tab and return to your terminal.")
+			authChan <- AuthResult{Token: token, IsNew: (isNewStr == "true")}
+		} else {
+			fmt.Fprintf(w, "Error: Token not received.")
 			authChan <- AuthResult{Token: "", IsNew: false}
 		}
 	})
 
 	go func() {
 		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-			log.Fatalf("Erro no servidor CLI: %v", err)
+			log.Fatalf("CLI server error: %v", err)
 		}
 	}()
 
@@ -133,20 +173,20 @@ func Login() {
 	srv.Shutdown(context.Background())
 
 	if result.Token != "" {
-		fmt.Println("\n Login concluído com sucesso!")
+		fmt.Println("\n Login completed successfully!")
 
 		if result.IsNew {
 			HandleFirstTimeRegistration(result.Token)
 		} else {
-			fmt.Println(" Bem-vindo de volta! O teu Vault está pronto a usar.")
+			fmt.Println(" Welcome back! Your Vault is ready to use.")
 		}
 
 		if err := auth.SaveTokenLocally(result.Token); err != nil {
-			fmt.Printf(" AVISO: Não foi possível guardar o token: %v\n", err)
+			fmt.Printf(" WARNING: Could not save the token: %v\n", err)
 		} else {
-			fmt.Println(" Sessão guardada localmente em: credentials/session.json")
+			fmt.Println(" Session saved locally at: credentials/session.json")
 		}
 	} else {
-		fmt.Println("\n Falha no login. Nenhum token recebido.")
+		fmt.Println("\n Login failed. No token received.")
 	}
 }

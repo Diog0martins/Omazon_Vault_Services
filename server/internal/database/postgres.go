@@ -25,7 +25,7 @@ func InitDB(connString string) error {
 func HealthCheck() error {
 	// Verify if connection is Up
 	if DBConn == nil {
-		return errors.New("the connection to postgres was not established")
+		return errors.New("The connection to postgres was not established")
 	}
 
 	// Context for timeout
@@ -117,13 +117,10 @@ func CreateSchema() error {
 	return err
 }
 
-func SaveUser(email, name string) error {
-	query := `
-	INSERT INTO users (email, name, last_login) 
-	VALUES ($1, $2, CURRENT_TIMESTAMP)
-	ON CONFLICT (email) DO UPDATE 
-	SET name = EXCLUDED.name, last_login = CURRENT_TIMESTAMP;`
+func CheckUserExists(email string) (bool, error) {
+	var exists bool
+	query := "SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)"
 
-	_, err := DBConn.Exec(query, email, name)
-	return err
+	err := DBConn.QueryRow(query, email).Scan(&exists)
+	return exists, err
 }

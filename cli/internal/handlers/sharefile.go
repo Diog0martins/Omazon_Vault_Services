@@ -89,12 +89,13 @@ func CreateShareLinkForUser() {
 		return
 	}
 
-	newEncryptedDEK, _ := crypto.EncryptDEKWithPublicKey(dek, targetPubKey)
+	newEncryptedDEK, dekNonce, _ := crypto.EncryptDEKWithPublicKey(dek, targetPubKey)
 
 	payload := map[string]string{
-		"file_id":       fileID,
-		"target_email":  targetemail,
-		"encrypted_dek": base64.StdEncoding.EncodeToString(newEncryptedDEK),
+		"file_id":        fileID,
+		"target_email":   targetemail,
+		"encrypted_dek":  base64.StdEncoding.EncodeToString(newEncryptedDEK),
+		"file_key_nonce": base64.StdEncoding.EncodeToString(dekNonce), // Adiciona só esta linha!
 	}
 	jsonData, _ := json.Marshal(payload)
 

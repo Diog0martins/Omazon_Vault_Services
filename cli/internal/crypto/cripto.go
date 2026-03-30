@@ -52,20 +52,21 @@ func EncryptPrivateKey(privKey [32]byte, masterKey []byte) ([]byte, error) {
 
 // EncryptFileContent encrypts the content of a file using the provided DEK
 // (Data Encryption Key).
-func EncryptFileContent(fileContent []byte, dek []byte) ([]byte, error) {
+func EncryptFileContent(fileContent []byte, dek []byte) ([]byte, []byte, error) {
 	aead, err := chacha20poly1305.NewX(dek)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Generate a fresh nonce for this file encryption operation.
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	// Return nonce + ciphertext.
-	return aead.Seal(nonce, nonce, fileContent, nil), nil
+	ciphertext := aead.Seal(nil, nonce, fileContent, nil)
+
+	return ciphertext, nonce, nil
 }
 
 // GenerateDEK creates a random 32-byte Data Encryption Key.
@@ -80,12 +81,12 @@ func GenerateDEK() ([]byte, error) {
 // EncryptDEKWithPublicKey encrypts the DEK using the user's public key.
 // It uses an ephemeral X25519 key pair to derive a shared secret, then
 // derives a wrapping key with HKDF, and finally encrypts the DEK with XChaCha20-Poly1305.
-func EncryptDEKWithPublicKey(dek []byte, userPubKey [32]byte) ([]byte, error) {
+func EncryptDEKWithPublicKey(dek []byte, userPubKey [32]byte) ([]byte, []byte, error) {
 	var ephPriv, ephPub [32]byte
 
 	// Generate an ephemeral private key.
 	if _, err := io.ReadFull(rand.Reader, ephPriv[:]); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Derive the corresponding ephemeral public key.
@@ -94,25 +95,25 @@ func EncryptDEKWithPublicKey(dek []byte, userPubKey [32]byte) ([]byte, error) {
 	// Compute the shared secret using the ephemeral private key and the user's public key.
 	sharedSecret, err := curve25519.X25519(ephPriv[:], userPubKey[:])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Derive a symmetric wrapping key from the shared secret.
 	kdf := hkdf.New(sha256.New, sharedSecret, nil, nil)
 	wrapKey := make([]byte, 32)
 	if _, err := io.ReadFull(kdf, wrapKey); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	aead, err := chacha20poly1305.NewX(wrapKey)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Generate a nonce for DEK encryption.
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Encrypt the DEK and prepend the nonce.
@@ -121,7 +122,7 @@ func EncryptDEKWithPublicKey(dek []byte, userPubKey [32]byte) ([]byte, error) {
 	// The final payload contains the ephemeral public key followed by the encrypted DEK.
 	finalPayload := append(ephPub[:], encryptedDEK...)
 
-	return finalPayload, nil
+	return finalPayload, nonce, nil
 }
 
 // DecryptPrivateKey decrypts the encrypted private key using the master key.

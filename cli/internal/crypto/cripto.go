@@ -153,7 +153,7 @@ func DecryptPrivateKey(encPrivKey []byte, masterKey []byte) ([32]byte, error) {
 // DecryptDEKWithPrivateKey decrypts the DEK using the user's private key.
 // The payload is expected to contain the ephemeral public key followed by
 // the encrypted DEK.
-func DecryptDEKWithPrivateKey(payload []byte, userPrivKey [32]byte) ([]byte, error) {
+func DecryptDEKWithPrivateKey(payload []byte, nonce []byte, userPrivKey [32]byte) ([]byte, error) {
 	// The payload must at least contain:
 	// 32 bytes of ephemeral public key + nonce + authentication tag.
 	if len(payload) < 72 {
@@ -195,7 +195,7 @@ func DecryptDEKWithPrivateKey(payload []byte, userPrivKey [32]byte) ([]byte, err
 }
 
 // DecryptFileContent decrypts file content using the provided DEK.
-func DecryptFileContent(encryptedContent []byte, dek []byte) ([]byte, error) {
+func DecryptFileContent(encryptedContent []byte, nonce []byte, dek []byte) ([]byte, error) {
 	aead, err := chacha20poly1305.NewX(dek)
 	if err != nil {
 		return nil, err

@@ -1,21 +1,7 @@
 package handlers
 
-import (
-	"bytes"
-	"encoding/base64"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"omazon-vault-services/cli/internal/auth"
-	"omazon-vault-services/cli/internal/crypto"
-	"os"
-	"strings"
-
-	"github.com/sqweek/dialog"
-)
-
 func CreateShareLinkForUser() {
-	fmt.Println("\n Generating Share Link")
+	/*fmt.Println("\n Generating Share Link")
 
 	fmt.Print("File ID ")
 	var fileID string
@@ -112,12 +98,12 @@ func CreateShareLinkForUser() {
 
 	shareLink := fmt.Sprintf("omazon://download/%s", fileID)
 
-	fmt.Printf("\n %s\n", shareLink)
+	fmt.Printf("\n %s\n", shareLink)*/
 }
 
 func DownloadFromLink(shareLink string) {
 
-	if !strings.HasPrefix(shareLink, "omazon://download/") {
+	/* if !strings.HasPrefix(shareLink, "omazon://download/") {
 		fmt.Println("Invalid Link")
 		return
 	}
@@ -191,5 +177,5 @@ func DownloadFromLink(shareLink string) {
 			}
 		}
 		outFile.Write(decryptedChunk)
-	}
+	}*/
 }

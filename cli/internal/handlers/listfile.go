@@ -10,9 +10,11 @@ import (
 )
 
 type FileInfo struct {
-	ID            string `json:"id"`
-	EncryptedName string `json:"encrypted_name"`
-	EncryptedDEK  string `json:"encrypted_dek"`
+	ID                string `json:"id"`
+	EncryptedMetadata string `json:"encrypted_metadata"`
+	MetadataNonce     string `json:"metadata_nonce"`
+	FileKey           string `json:"file_key"`
+	FileKeyNonce      string `json:"file_key_nonce"`
 }
 
 func ListFiles() {
@@ -68,22 +70,29 @@ func ListFiles() {
 	// 4. Decrypt DEK and Name for each file
 	for _, f := range files {
 		// Decrypt DEK
-		dekEncBytes, _ := base64.StdEncoding.DecodeString(f.EncryptedDEK)
-		dek, err := crypto.DecryptDEKWithPrivateKey(dekEncBytes, privKey)
+		fileKeyBytes, _ := base64.StdEncoding.DecodeString(f.FileKey)
+		fileKeyNonceBytes, _ := base64.StdEncoding.DecodeString(f.FileKeyNonce)
+
+		dek, err := crypto.DecryptDEKWithPrivateKey(fileKeyBytes, fileKeyNonceBytes, privKey)
 		if err != nil {
 			fmt.Printf(" ID: %s | [Key Decryption Error]\n", f.ID)
 			continue
 		}
 
 		// Decrypt File Name
-		nameEncBytes, _ := base64.StdEncoding.DecodeString(f.EncryptedName)
-		realNameBytes, err := crypto.DecryptFileContent(nameEncBytes, dek)
+		metaBytes, _ := base64.StdEncoding.DecodeString(f.EncryptedMetadata)
+		metaNonceBytes, _ := base64.StdEncoding.DecodeString(f.MetadataNonce)
+
+		decryptedMetaJSON, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek)
 		if err != nil {
 			fmt.Printf(" ID: %s | [Name Decryption Error]\n", f.ID)
 			continue
 		}
 
-		fmt.Printf(" ID: %s | Name: %s\n", f.ID, string(realNameBytes))
+		var metadata FileMetadata
+		json.Unmarshal(decryptedMetaJSON, &metadata)
+
+		fmt.Printf(" ID: %s | Name: %s\n", f.ID, metadata.FileName)
 	}
 	fmt.Println("--------------------------------------------------")
 }

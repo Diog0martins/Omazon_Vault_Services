@@ -12,13 +12,21 @@ import (
 	"github.com/sqweek/dialog"
 )
 
+type ChunkDownload struct {
+	EncryptedChunkData string `json:"encrypted_chunk_data"`
+	Nonce              string `json:"nonce"`
+}
+
 type DownloadResponse struct {
-	EncryptedDEK string   `json:"encrypted_dek"`
-	Chunks       []string `json:"chunks"`
+	FileKey           string          `json:"file_key"`
+	FileKeyNonce      string          `json:"file_key_nonce"`
+	EncryptedMetadata string          `json:"encrypted_metadata"`
+	MetadataNonce     string          `json:"metadata_nonce"`
+	Chunks            []ChunkDownload `json:"chunks"`
 }
 
 func DownloadFile() {
-	fmt.Println("\n DOWNLOAD File ")
+	fmt.Println("\n--- ⬇️ DOWNLOAD File ---")
 
 	fmt.Print("File ID: ")
 	var fileID string
@@ -33,22 +41,18 @@ func DownloadFile() {
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
-		fmt.Println(" Error contacting API")
+		fmt.Println(" Error contacting API or File not found")
 		return
 	}
 	defer resp.Body.Close()
 
-	var responseData struct {
-		EncryptedDEK string   `json:"encrypted_dek"`
-		Chunks       []string `json:"chunks"`
-	}
-
+	var responseData DownloadResponse
 	if err := json.NewDecoder(resp.Body).Decode(&responseData); err != nil {
 		fmt.Printf(" Error reading Server data: %v\n", err)
 		return
 	}
 
-	fmt.Print("\nVault Password: ")
+	fmt.Print("\n Vault Password: ")
 	var password string
 	fmt.Scanln(&password)
 
@@ -62,9 +66,30 @@ func DownloadFile() {
 		return
 	}
 
-	savePath, err := dialog.File().Title("Guardar ficheiro").Save()
+	fileKeyBytes, _ := base64.StdEncoding.DecodeString(responseData.FileKey)
+	fileKeyNonceBytes, _ := base64.StdEncoding.DecodeString(responseData.FileKeyNonce)
+
+	dek, err := crypto.DecryptDEKWithPrivateKey(fileKeyBytes, fileKeyNonceBytes, privKey)
 	if err != nil {
-		fmt.Println(" Download Cancelled.")
+		fmt.Println(" Error decrypting the File Key (DEK).")
+		return
+	}
+
+	metaBytes, _ := base64.StdEncoding.DecodeString(responseData.EncryptedMetadata)
+	metaNonceBytes, _ := base64.StdEncoding.DecodeString(responseData.MetadataNonce)
+	decryptedMetaJSON, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek)
+
+	var metadata FileMetadata
+	if err == nil {
+		json.Unmarshal(decryptedMetaJSON, &metadata)
+		fmt.Printf("\n File: %s (Size: %d bytes)\n", metadata.FileName, metadata.FileSize)
+	} else {
+		fmt.Println("\n Aviso: Não foi possível decifrar os metadados (nome original desconhecido).")
+	}
+
+	savePath, err := dialog.File().Title("Guardar ficheiro como...").Save()
+	if err != nil {
+		fmt.Println("Download Cancelled.")
 		return
 	}
 
@@ -75,21 +100,16 @@ func DownloadFile() {
 	}
 	defer outFile.Close()
 
-	dekEncBytes, _ := base64.StdEncoding.DecodeString(responseData.EncryptedDEK)
-	dek, err := crypto.DecryptDEKWithPrivateKey(dekEncBytes, privKey)
-	if err != nil {
-		fmt.Println("Error to decipher.")
-		return
-	}
-
-	for i, chunkBase64 := range responseData.Chunks {
+	fmt.Println(" Decrypting and saving file")
+	for i, chunkData := range responseData.Chunks {
 		isLast := (i == len(responseData.Chunks)-1)
 
-		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkBase64)
+		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkData.EncryptedChunkData)
+		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunkData.Nonce)
 
-		decryptedChunk, err := crypto.DecryptFileContent(chunkEncBytes, dek)
+		decryptedChunk, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
 		if err != nil {
-			fmt.Printf(" Chunk Error %d\n", i)
+			fmt.Printf(" Chunk Error %d \n", i)
 			return
 		}
 
@@ -100,12 +120,12 @@ func DownloadFile() {
 			if realDataSize < 0 {
 				realDataSize = 0
 			}
-
 			decryptedChunk = decryptedChunk[:realDataSize]
 		}
 
 		outFile.Write(decryptedChunk)
+		fmt.Printf("\rChunk %d ", i+1)
 	}
 
-	fmt.Println("File transferred!")
+	fmt.Println("\nFile transferred and decrypted with success!")
 }

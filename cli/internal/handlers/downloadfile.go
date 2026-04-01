@@ -22,7 +22,7 @@ type DownloadResponse struct {
 	FileKeyNonce      string          `json:"file_key_nonce"`
 	EncryptedMetadata string          `json:"encrypted_metadata"`
 	MetadataNonce     string          `json:"metadata_nonce"`
-	Chunks            []ChunkDownload `json:"chunks"`
+	Chunks            []ChunkDownload `json:"file_data"`
 }
 
 func DownloadFile() {

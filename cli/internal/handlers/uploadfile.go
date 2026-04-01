@@ -80,7 +80,9 @@ func UploadFile() {
 	buffer := make([]byte, chunkSize)
 	chunkIndex := 0
 
-	fmt.Printf("[*] Uploading '%s' in chunks...\n", fileInfo.Name())
+	fmt.Printf(" Uploading '%s' in chunks...\n", fileInfo.Name())
+
+	var allChunks []map[string]interface{}
 
 	for {
 		bytesRead, err := file.Read(buffer)
@@ -104,30 +106,35 @@ func UploadFile() {
 		chunkMetaJSON := fmt.Sprintf(`{"index": %d, "is_last": %t}`, chunkIndex, isLast)
 		chunkMetaBase64 := base64.StdEncoding.EncodeToString([]byte(chunkMetaJSON))
 
-		payload := map[string]interface{}{
-			"encrypted_metadata": metaBase64,
-			"metadata_nonce":     metaNonceBase64,
-			"file_key":           dekBase64,
-			"file_key_nonce":     keyNonceBase64,
-			"file_data": map[string]interface{}{
-				"chunk_metadata":       chunkMetaBase64,
-				"encrypted_chunk_data": base64.StdEncoding.EncodeToString(encryptedChunk),
-				"nonce":                base64.StdEncoding.EncodeToString(chunkNonce),
-			},
+		chunkObject := map[string]interface{}{
+			"chunk_metadata":       chunkMetaBase64,
+			"encrypted_chunk_data": base64.StdEncoding.EncodeToString(encryptedChunk),
+			"nonce":                base64.StdEncoding.EncodeToString(chunkNonce),
 		}
-
-		success := api.SendChunkToAPI(payload, token)
-		if !success {
-			fmt.Println("\n❌ Upload failed during chunk transmission.")
-			return
-		}
+		allChunks = append(allChunks, chunkObject)
 
 		if isLast {
 			break
 		}
 		chunkIndex++
-		fmt.Printf("\r[*] Sent chunk %d...", chunkIndex)
+		fmt.Printf("\r chunk %d...", chunkIndex)
 	}
 
-	fmt.Println("\nFile uploaded with success!")
+	fmt.Println("\nSending file")
+
+	payload := map[string]interface{}{
+		"encrypted_metadata": metaBase64,
+		"metadata_nonce":     metaNonceBase64,
+		"file_key":           dekBase64,
+		"file_key_nonce":     keyNonceBase64,
+		"file_data":          allChunks,
+	}
+
+	success := api.SendChunkToAPI(payload, token)
+	if !success {
+		fmt.Println("Error uploading the file")
+		return
+	}
+
+	fmt.Println("File transferred successfuly!")
 }

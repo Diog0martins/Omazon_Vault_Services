@@ -41,7 +41,7 @@ func InitOIDC(clientID, clientSecret, redirectURL string) error {
 	return nil
 }
 
-func HandleLogin(c *gin.Context) {
+func handleLogin(c *gin.Context) {
 	b := make([]byte, 16)
 	rand.Read(b)
 	state := base64.URLEncoding.EncodeToString(b)
@@ -50,7 +50,7 @@ func HandleLogin(c *gin.Context) {
 	c.Redirect(http.StatusTemporaryRedirect, url)
 }
 
-func HandleCallback(c *gin.Context) {
+func handleCallback(c *gin.Context) {
 	ctx := context.Background()
 
 	code := c.Query("code")

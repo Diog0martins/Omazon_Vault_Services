@@ -3,19 +3,22 @@ package storage
 import (
 	"context"
 	"errors"
+	"io"
+	"log"
 	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-var MinioClient *minio.Client
+var minioClient *minio.Client
+var bucketName string = "filevault"
 
 func InitMinIO(endpoint string, id string, key string, ssl bool) error {
 	var err error
 
 	// Initialize minio client object.
-	MinioClient, err = minio.New(endpoint, &minio.Options{
+	minioClient, err = minio.New(endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(id, key, ""),
 		Secure: ssl,
 	})
@@ -30,7 +33,7 @@ func InitMinIO(endpoint string, id string, key string, ssl bool) error {
 func HealthCheck() error {
 
 	// Verify if connection is Up
-	if MinioClient == nil {
+	if minioClient == nil {
 		return errors.New("the connection to minIO was not established")
 	}
 
@@ -39,10 +42,84 @@ func HealthCheck() error {
 	defer cancel()
 
 	// Ping minIO for health check
-	_, err := MinioClient.ListBuckets(ctx)
+	_, err := minioClient.ListBuckets(ctx)
 	if err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// --- MinIO Storage Logic
+/*
+Since MinIO is a flat storage, file separation is made by name. File name is:
+'owner_id/file_id/chunk_id'
+*/
+
+func CreateBucket() {
+
+	err := minioClient.MakeBucket(context.Background(), bucketName, minio.MakeBucketOptions{Region: "us-east-1", ObjectLocking: true})
+
+	if err != nil {
+		exists, errBucketExists := minioClient.BucketExists(context.Background(), bucketName)
+
+		if errBucketExists == nil && exists {
+			log.Println("	Bucket already exists")
+		} else {
+			log.Fatal(err)
+		}
+	}
+	log.Println("	Successfully created bucket.")
+}
+
+func StoreObject(fileStream io.Reader, file_id string, file_size int64) error {
+
+	uploadInfo, err := minioClient.PutObject(
+		context.Background(),
+		bucketName,
+		file_id,
+		fileStream,
+		file_size,
+		minio.PutObjectOptions{
+			ContentType: "application/octet-stream",
+		},
+	)
+
+	if err != nil {
+		log.Printf("Error in MinIO: %v", err)
+		return err
+	}
+
+	log.Println("Successfully uploaded bytes: ", uploadInfo)
+	return nil
+}
+
+func GetObject(file_id string) ([]byte, error) {
+
+	object, err := minioClient.GetObject(
+		context.Background(),
+		bucketName,
+		file_id,
+		minio.GetObjectOptions{},
+	)
+
+	if err != nil {
+		log.Printf("Error in MinIO: %v", err)
+		return nil, err
+	}
+	defer object.Close()
+
+	_, err = object.Stat()
+	if err != nil {
+		log.Printf("File not found or access error: %v", err)
+		return nil, err
+	}
+
+	fileBytes, err := io.ReadAll(object)
+	if err != nil {
+		log.Printf("Error reading stream bytes: %v", err)
+		return nil, err
+	}
+
+	return fileBytes, nil
 }

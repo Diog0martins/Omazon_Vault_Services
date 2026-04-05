@@ -15,7 +15,7 @@ type HealthResponse struct {
 	Message string `json:"message"`
 }
 
-func GetHealthData(c *gin.Context) {
+func getHealthData(c *gin.Context) {
 	errDB := database.HealthCheck()
 	errStorage := storage.HealthCheck()
 

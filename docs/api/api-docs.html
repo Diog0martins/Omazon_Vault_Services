@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <title>Omazon Safe Vault - API Docs</title>
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.11.0/swagger-ui.css" />
+    <style>
+        body { margin: 0; padding: 0; }
+        #swagger-ui { max-width: 1440px; margin: 0 auto; }
+    </style>
+</head>
+<body>
+    <div id="swagger-ui"></div>
+
+    <script src="https://unpkg.com/swagger-ui-dist@5.11.0/swagger-ui-bundle.js"></script>
+    <script src="https://unpkg.com/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
+    
+    <script>
+        const spec = `
+openapi: 3.0.0
+info:
+  title: Omazon Safe Vault API
+  version: 1.1.0
+  description: Documentação oficial dos endpoints cliente/servidor (Sincronizado com as Structs Go).
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Public]
+      summary: Verifica o estado da API e das bases de dados
+      security: []
+      responses:
+        '200':
+          description: Estado dos serviços (Postgres e MinIO)
+          content:
+            application/json:
+              example: 
+                status: "ok"
+                db: "connected"
+                minio: "connected"
+                message: ""
+
+  /auth/login:
+    get:
+      tags: [Auth]
+      summary: Inicia o processo de login OAuth2
+      security: []
+      responses:
+        '307':
+          description: Redireciona temporariamente para o Google Accounts
+
+  /auth/callback:
+    get:
+      tags: [Auth]
+      summary: Callback da autenticação Google
+      security: []
+      parameters:
+        - in: query
+          name: code
+          schema:
+            type: string
+          description: Código de autorização retornado pelo Google
+      responses:
+        '307':
+          description: Redireciona de volta para a CLI local com o Token JWT
+
+  /api/ping:
+    get:
+      tags: [Protected]
+      summary: Rota de teste autenticada
+      responses:
+        '200':
+          description: Ping bem sucedido
+          content:
+            application/json:
+              example: 
+                message: "Welcome to Omazon Safe Vault!"
+                user: "user@example.com"
+
+  /api/files:
+    get:
+      tags: [Files]
+      summary: Lista todos os ficheiros do utilizador
+      responses:
+        '200':
+          description: Retorna uma lista com chaves de ficheiro e metadados encriptados
+          content:
+            application/json:
+              example: 
+                files:
+                  - file_key: 123
+                    encrypted_metadata: "AES256_ENC_STRING_HERE"
+                  - file_key: 124
+                    encrypted_metadata: "AES256_ENC_STRING_HERE_2"
+
+    post:
+      tags: [Files]
+      summary: Faz upload de um novo ficheiro (em formato JSON)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                file_id:
+                  type: string
+                  description: "Identificador/Owner do ficheiro"
+                file_data:
+                  type: integer
+                  description: "Byte do ficheiro (nota: considerar usar base64 ou byte array no futuro)"
+            example:
+              file_id: "user@example.com"
+              file_data: 255
+      responses:
+        '200':
+          description: O código atual não especifica a resposta de sucesso ainda.
+
+  /api/files/{id}:
+    get:
+      tags: [Files]
+      summary: Faz download e retorna a estrutura de um ficheiro específico
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: "ID numérico do ficheiro"
+      responses:
+        '200':
+          description: Retorna os dados do ficheiro fragmentados (chunks) e encriptados
+          content:
+            application/json:
+              example:
+                file_key: 123
+                encrypted_metadata: "AES256_ENC_STRING"
+                encrypted_data:
+                  - chunck_index: "0"
+                    nonce: "random_nonce_1"
+                    chunck_data: true
+                  - chunck_index: "1"
+                    nonce: "random_nonce_2"
+                    chunck_data: false
+    
+    delete:
+      tags: [Files]
+      summary: Apaga um ficheiro específico
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: A aguardar implementação do retorno no backend.
+        `;
+
+        window.onload = () => {
+            const specObj = jsyaml.load(spec);
+            SwaggerUIBundle({
+                spec: specObj,
+                dom_id: '#swagger-ui',
+                deepLinking: true,
+                presets: [
+                    SwaggerUIBundle.presets.apis,
+                    SwaggerUIBundle.SwaggerUIStandalonePreset
+                ],
+            });
+        };
+    </script>
+</body>
+</html>

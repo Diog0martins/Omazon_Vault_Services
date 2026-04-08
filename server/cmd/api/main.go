@@ -6,8 +6,6 @@ import (
 	"omazon-vault-services/server/internal/config"
 	"omazon-vault-services/server/internal/database"
 	"omazon-vault-services/server/internal/storage"
-
-	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -30,6 +28,8 @@ func main() {
 			log.Fatalf("Failed to create database schema: %v", err)
 		} else {
 			log.Println("[+] Database schema verified")
+			// TEST!
+			database.SaveUser("test@test.com", "Test User")
 		}
 	}
 
@@ -41,6 +41,7 @@ func main() {
 		log.Println("Cannot connect to MinIO:", err)
 	} else {
 		log.Println("[+] Connection established with MinIO")
+		storage.CreateBucket()
 	}
 
 	// ---------------------------
@@ -52,38 +53,13 @@ func main() {
 
 	err = api.InitOIDC(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	if err != nil {
-		log.Fatalf("Failed to initialize OIDC: %v", err)
+		log.Fatalf("Fail initializing OIDC: %v", err)
 	}
 
-	// ---------------------------
-	// Create Gin router
-	// ---------------------------
-	r := gin.Default()
+	// Create a Gin router + middleware
+	r := api.Router()
 
-	// Public endpoints
-	r.GET("/health", api.GetHealthData)
-	r.GET("/auth/login", api.HandleLogin)
-	r.GET("/auth/callback", api.HandleCallback)
-
-	// ---------------------------
-	// Protected routes (require authentication)
-	// ---------------------------
-	protected := r.Group("/api")
-	protected.Use(api.AuthMiddleware())
-
-	protected.GET("/ping", func(c *gin.Context) {
-		// Retrieve user email set by the middleware
-		email, _ := c.Get("userEmail")
-
-		c.JSON(200, gin.H{
-			"message": "Welcome to the Omazon Vault Secure Storage!",
-			"user":    email,
-		})
-	})
-
-	// ---------------------------
-	// Start HTTP server
-	// ---------------------------
+	// Start server on 0.0.0.0:8080
 	if err := r.Run(":8080"); err != nil {
 		panic("Failed to start server: " + err.Error())
 	}

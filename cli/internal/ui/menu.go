@@ -14,6 +14,7 @@ import (
 	"omazon-vault-services/cli/internal/handlers"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func ShowInteractiveMenu() {
@@ -30,7 +31,7 @@ func ShowInteractiveMenu() {
 
 		var choice string
 		fmt.Print("> ")
-		fmt.Scanln(&choice)
+		_, _ = fmt.Scanln(&choice)
 
 		switch choice {
 		case "1":
@@ -117,7 +118,10 @@ func Login() {
 		IsNew bool
 	}
 	authChan := make(chan AuthResult)
-	srv := &http.Server{Addr: ":9999"}
+	srv := &http.Server{
+		Addr:              ":9999",
+		ReadHeaderTimeout: 3 * time.Second,
+	}
 
 	/* 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		token := r.URL.Query().Get("token")
@@ -140,6 +144,8 @@ func Login() {
 			authChan <- AuthResult{Token: "", IsNew: false}
 			return
 		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
 		// Parse the form data
 		if err := r.ParseForm(); err != nil {

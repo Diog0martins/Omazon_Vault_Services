@@ -91,7 +91,9 @@ func main() {
 
 	var respons response
 
-	err = json.Unmarshal(body, &respons)
+	if err := json.Unmarshal(body, &respons); err != nil {
+		fmt.Println("Error reading JSON:", err)
+	}
 
 	file_id := respons.File_id
 

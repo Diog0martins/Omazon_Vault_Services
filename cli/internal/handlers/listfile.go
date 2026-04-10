@@ -91,7 +91,9 @@ func ListFiles() {
 		}
 
 		var metadata FileMetadata
-		json.Unmarshal(decryptedMetaJSON, &metadata)
+		if err := json.Unmarshal(decryptedMetaJSON, &metadata); err != nil {
+			fmt.Println("Error reading JSON:", err)
+		}
 
 		fmt.Printf(" ID: %s | Name: %s\n", f.ID, metadata.FileName)
 	}

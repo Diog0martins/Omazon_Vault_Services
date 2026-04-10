@@ -17,6 +17,7 @@ import (
 // using the locally stored session token.
 func PingAPI() {
 	filePath := filepath.Join("credentials", "session.json")
+	// #nosec G304
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		fmt.Println("ERROR: No active session found.")

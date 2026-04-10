@@ -97,6 +97,7 @@ func UploadFile() {
 			copy(finalBlock, buffer[:bytesRead])
 			paddingUsed = chunkSize - bytesRead
 
+			// #nosec G115
 			binary.BigEndian.PutUint32(finalBlock[chunkSize-4:], uint32(paddingUsed))
 
 			contentToEncrypt = finalBlock

@@ -35,6 +35,7 @@ func SaveTokenLocally(token string) error {
 	var creds Credentials
 
 	// Try to load existing credentials so other fields are not overwritten.
+	// #nosec G304
 	data, err := os.ReadFile(filePath)
 	if err == nil {
 		_ = json.Unmarshal(data, &creds)
@@ -54,6 +55,7 @@ func SaveTokenLocally(token string) error {
 // It returns an empty string if the file does not exist or cannot be parsed.
 func GetSessionToken() string {
 	filePath := filepath.Join("credentials", "session.json")
+	// #nosec G304
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return ""
@@ -87,7 +89,7 @@ func Logout() {
 // on the presence of the local session file.
 func Status() {
 	filePath := filepath.Join("credentials", "session.json")
-
+	// #nosec G304
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		fmt.Println("Status: Offline.")
@@ -124,7 +126,9 @@ func LoadLocalCredentials() (Credentials, error) {
 		return creds, err
 	}
 
-	err = json.Unmarshal(data, &creds)
+	if err := json.Unmarshal(data, &creds); err != nil {
+		fmt.Println("Error reading JSON:", err)
+	}
 	return creds, err
 }
 
@@ -134,6 +138,7 @@ func GetMyPublicKey() [32]byte {
 	var pubKey [32]byte
 
 	filePath := filepath.Join("credentials", "session.json")
+	// #nosec G304
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		fmt.Println("Error reading the JSON file.")

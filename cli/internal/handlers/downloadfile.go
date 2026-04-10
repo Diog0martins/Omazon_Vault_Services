@@ -82,7 +82,10 @@ func DownloadFile() {
 
 	var metadata FileMetadata
 	if err == nil {
-		json.Unmarshal(decryptedMetaJSON, &metadata)
+		if err := json.Unmarshal(decryptedMetaJSON, &metadata); err != nil {
+			fmt.Println("Error reading JSON:", err)
+		}
+
 		fmt.Printf("\n File: %s (Size: %d bytes)\n", metadata.FileName, metadata.FileSize)
 	} else {
 		fmt.Println("\n Aviso: Não foi possível decifrar os metadados (nome original desconhecido).")

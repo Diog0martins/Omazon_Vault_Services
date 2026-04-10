@@ -12,10 +12,11 @@ func Router() *gin.Engine {
 
 	// --- Public Routes
 	r.GET("/health", getHealthData)
-	r.GET("/auth/login", handleLogin)
-	r.GET("/auth/callback", handleCallback)
+	r.GET("/auth/login", HandleLogin)
+	r.GET("/auth/callback", HandleCallback)
 
 	protected := r.Group("/api")
+	// IMPORTANT: Client sending JWT still not implemented or is having error
 	//protected.Use(AuthMiddleware())
 
 	// --- Authenticated Routes

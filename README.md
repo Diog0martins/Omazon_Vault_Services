@@ -111,3 +111,5 @@ Once logged in, you will have access to the Interactive Menu:
 - **Zero-Knowledge Architecture**: Your Vault Password is never sent to the server. Cryptographic keys are generated and used exclusively in your machine's RAM.
 
 - **Session Management**: Your session token is stored locally in the `credentials/session.json` file. Ensure this directory is kept secure and ignored in your `.gitignore`.
+
+// Test

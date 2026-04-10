@@ -1,7 +1,7 @@
 package file
 
 type file_data struct {
-	Chunck_metadata []byte `json:"chunck_metadata"`
-	Nonce           []byte `json:"nonce"`
-	Chunck_data     []byte `json:"chunck_data"`
+	Chunk_metadata       []byte `json:"chunk_metadata"`
+	Nonce                []byte `json:"nonce"`
+	Encrypted_chunk_data []byte `json:"encrypted_chunk_data"`
 }

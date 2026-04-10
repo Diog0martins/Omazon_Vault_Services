@@ -1,50 +1,54 @@
-#name: Security CI Pipeline
+name: Security CI Pipeline
 
-#on:
-#  pull_request:
-#    branches: ["main"]
+on:
+  pull_request:
+    branches: ["main"]
 
-#jobs:
+jobs:
 # 1. Deteção de Segredos (Sem usar a API do GitHub)
-#  secret-scanning:
-#    runs-on: ubuntu-latest
-#    steps:
-#      - uses: actions/checkout@v4
-#        with:
-#          fetch-depth: 0
-#      - name: Install and Run Gitleaks CLI
-#        env:
-#          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
-#        run: |
-#          wget https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
-#          tar -xzf gitleaks_8.24.3_linux_x64.tar.gz
-#          ./gitleaks detect --source . --verbose
+  secret-scanning:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install and Run Gitleaks CLI
+        env:
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+        run: |
+          wget https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+          tar -xzf gitleaks_8.24.3_linux_x64.tar.gz
+          ./gitleaks detect --source . --verbose
 
 # 2. Análise Estática (SAST)
-#  sast-gosec:
-#    runs-on: ubuntu-latest
-#    steps:
-#      - uses: actions/checkout@v4
-#      - name: Setup Go
-#        uses: actions/setup-go@v5
-#        with:
-#          go-version: "1.26.1"
-#          cache: true
-#      - name: Install and Run Gosec
-#        run: |
-#          go install github.com/securego/gosec/v2/cmd/gosec@v2.24.7
-#          gosec ./...
+  sast-gosec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.2"
+          cache: true
+      - name: Install System Dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+      - name: Install and Run Gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.24.7
+          gosec ./...
 
 # 3. Scanning de Dependências
-#  dependency-check:
-#    runs-on: ubuntu-latest
-#    steps:
-#      - uses: actions/checkout@v4
-#      - name: Setup Go
-#        uses: actions/setup-go@v5
-#        with:
-#          go-version: "1.26.1"
-#      - name: Install Govulncheck
-#        run: go install golang.org/x/vuln/cmd/govulncheck@latest
-#      - name: Run Govulncheck
-#        run: govulncheck ./...
+  dependency-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.2"
+      - name: Install System Dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
+      - name: Install Govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - name: Run Govulncheck
+        run: govulncheck ./...

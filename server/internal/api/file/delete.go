@@ -9,7 +9,6 @@ import (
 )
 
 // Delete Resquest for now has no requests or responses
-
 func DeleteFile(c *gin.Context) {
 	file_id, err := strconv.Atoi(c.Param("id"))
 

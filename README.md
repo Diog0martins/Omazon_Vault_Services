@@ -3,10 +3,11 @@
 ---
 
 <p align="center">
-  <img src="images/ows.png" />
+  <img src="images/ows.png" width=50% />
 </p>
 
 ---
+
 ## 📖 Overview
 
 Omazon Vault Services is a secure, Zero-Knowledge file storage application. It features end-to-end encryption (E2EE) using XChaCha20-Poly1305 and X25519, local key derivation via Argon2id, and strict logical separation between tenants. Authentication is handled via Google OpenID Connect (OIDC).

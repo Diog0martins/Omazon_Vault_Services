@@ -16,6 +16,7 @@ func Router() *gin.Engine {
 	r.GET("/auth/callback", HandleCallback)
 
 	protected := r.Group("/api")
+	// IMPORTANT: Client sending JWT still not implemented or is having error
 	//protected.Use(AuthMiddleware())
 
 	// --- Authenticated Routes

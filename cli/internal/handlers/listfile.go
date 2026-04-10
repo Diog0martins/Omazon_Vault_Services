@@ -38,7 +38,7 @@ func ListFiles() {
 	}
 	defer resp.Body.Close()
 
-	var files []FileInfo
+	var files map[string]FileInfo
 	if err := json.NewDecoder(resp.Body).Decode(&files); err != nil || len(files) == 0 {
 		fmt.Println(" Your Vault is empty.")
 		return
@@ -68,7 +68,8 @@ func ListFiles() {
 	fmt.Println("--------------------------------------------------")
 
 	// 4. Decrypt DEK and Name for each file
-	for _, f := range files {
+	for id, f := range files {
+		f.ID = id
 		// Decrypt DEK
 		fileKeyBytes, _ := base64.StdEncoding.DecodeString(f.FileKey)
 		fileKeyNonceBytes, _ := base64.StdEncoding.DecodeString(f.FileKeyNonce)

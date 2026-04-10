@@ -14,7 +14,8 @@ type listFileResponse map[string]FileInfo
 
 type FileInfo struct {
 	FileKey           []byte `json:"file_key"`
-	Nonce             []byte `json:"nonce"`
+	Metadata_nonce    []byte `json:"metadata_nonce"`
+	File_key_nonce    []byte `json:"file_key_nonce"`
 	EncryptedMetadata []byte `json:"encrypted_metadata"`
 	CreatedAt         string `json:"created_at"`
 }
@@ -22,8 +23,24 @@ type FileInfo struct {
 func ListFiles(c *gin.Context) {
 	log.Println("Listing Files")
 
-	// This should be fetched from someplace(JWT -> Postgres)
-	owner_id := "1"
+	userEmail, exists := c.Get("userEmail")
+
+	//SHOULD BE UNCOMMENTED
+	/* 	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Not Authenticated"})
+		return
+	} */
+
+	//ONLY BECAUSE THERE IS NO REGISTER FOR NOW
+	if !exists {
+		userEmail = "test@test.com"
+	}
+
+	owner_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
+		return
+	}
 
 	filesMetadata, err := database.GetAllUserFiles(c.Request.Context(), owner_id)
 	if err != nil {
@@ -37,7 +54,8 @@ func ListFiles(c *gin.Context) {
 	for _, dbFile := range filesMetadata {
 		response[dbFile.ID] = FileInfo{
 			FileKey:           dbFile.EncryptedFileKey,
-			Nonce:             dbFile.Nonce,
+			Metadata_nonce:    dbFile.Metadata_nonce,
+			File_key_nonce:    dbFile.File_key_nonce,
 			EncryptedMetadata: dbFile.EncryptedMetadata,
 			CreatedAt:         dbFile.CreatedAt.Format(time.RFC3339),
 		}

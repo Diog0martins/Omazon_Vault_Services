@@ -60,7 +60,7 @@ func SendChunkToAPI(payload map[string]interface{}, token string) bool {
 	jsonData, _ := json.Marshal(payload)
 
 	// Create the HTTP request containing the chunk data.
-	req, _ := http.NewRequest("POST", "http://localhost:8080/api/file", bytes.NewBuffer(jsonData))
+	req, _ := http.NewRequest("POST", "http://localhost:8080/api/files", bytes.NewBuffer(jsonData))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 

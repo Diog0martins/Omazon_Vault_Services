@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"omazon-vault-services/server/internal/api"
 	"omazon-vault-services/server/internal/config"
@@ -29,7 +30,20 @@ func main() {
 		} else {
 			log.Println("[+] Database schema verified")
 			// TEST!
-			database.SaveUser("test@test.com", "Test User")
+			// TEST USER CREATION
+			err = database.SaveUser(
+				context.Background(),
+				"google-oauth2|test-subject-123", // oidc_subject
+				"test@test.com",                  // email
+				"dummy_public_key",               // public_key
+				"dummy_encrypted_private_key",    // encrypted_private_key
+				"dummy_salt",                     // salt
+			)
+			if err != nil {
+				log.Printf("Warning: failed to create testing user: %v", err)
+			} else {
+				log.Println("[+] Testing user (test@test.com) created in DB")
+			}
 		}
 	}
 

@@ -201,12 +201,7 @@ func DecryptFileContent(encryptedContent []byte, nonce []byte, dek []byte) ([]by
 		return nil, err
 	}
 
-	nonceSize := aead.NonceSize()
-	if len(encryptedContent) < nonceSize {
-		return nil, errors.New("file content is corrupted")
-	}
-
-	nonce, ciphertext := encryptedContent[:nonceSize], encryptedContent[nonceSize:]
-
-	return aead.Open(nil, nonce, ciphertext, nil)
+	// O nonce é fornecido pelo parâmetro, e o authentication tag já está no final do encryptedContent.
+	// Não precisamos de fatiar o encryptedContent.
+	return aead.Open(nil, nonce, encryptedContent, nil)
 }

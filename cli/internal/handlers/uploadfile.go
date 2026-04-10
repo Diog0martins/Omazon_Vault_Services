@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -95,12 +96,13 @@ func UploadFile() {
 			finalBlock := make([]byte, chunkSize)
 			copy(finalBlock, buffer[:bytesRead])
 			paddingUsed = chunkSize - bytesRead
-			finalBlock[chunkSize-1] = byte(paddingUsed)
+
+			binary.BigEndian.PutUint32(finalBlock[chunkSize-4:], uint32(paddingUsed))
+
 			contentToEncrypt = finalBlock
 		} else {
 			contentToEncrypt = buffer[:bytesRead]
 		}
-
 		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(contentToEncrypt, dek)
 
 		chunkMetaJSON := fmt.Sprintf(`{"index": %d, "is_last": %t}`, chunkIndex, isLast)

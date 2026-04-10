@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -26,7 +27,7 @@ type DownloadResponse struct {
 }
 
 func DownloadFile() {
-	fmt.Println("\n--- ⬇️ DOWNLOAD File ---")
+	fmt.Println("\n--- DOWNLOAD File ---")
 
 	fmt.Print("File ID: ")
 	var fileID string
@@ -114,11 +115,12 @@ func DownloadFile() {
 		}
 
 		if isLast {
-			paddingSize := int(decryptedChunk[len(decryptedChunk)-1])
+			// Lê o tamanho do padding escondido nos últimos 4 bytes
+			paddingSize := int(binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:]))
 			realDataSize := len(decryptedChunk) - paddingSize
 
-			if realDataSize < 0 {
-				realDataSize = 0
+			if realDataSize < 0 || realDataSize > len(decryptedChunk) {
+				realDataSize = 0 // Proteção contra corrupção severa
 			}
 			decryptedChunk = decryptedChunk[:realDataSize]
 		}

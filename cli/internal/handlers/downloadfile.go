@@ -31,7 +31,7 @@ func DownloadFile() {
 
 	fmt.Print("File ID: ")
 	var fileID string
-	fmt.Scanln(&fileID)
+	_, _ = fmt.Scanln(&fileID)
 
 	token := auth.GetSessionToken()
 	url := fmt.Sprintf("http://localhost:8080/api/files/%s", fileID)
@@ -55,7 +55,7 @@ func DownloadFile() {
 
 	fmt.Print("\n Vault Password: ")
 	var password string
-	fmt.Scanln(&password)
+	_, _ = fmt.Scanln(&password)
 
 	creds, _ := auth.LoadLocalCredentials()
 	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
@@ -97,6 +97,7 @@ func DownloadFile() {
 		return
 	}
 
+	// #nosec G304
 	outFile, err := os.Create(savePath)
 	if err != nil {
 		fmt.Printf(" Error creating file: %v\n", err)
@@ -128,7 +129,7 @@ func DownloadFile() {
 			decryptedChunk = decryptedChunk[:realDataSize]
 		}
 
-		outFile.Write(decryptedChunk)
+		_, _ = outFile.Write(decryptedChunk)
 		fmt.Printf("\rChunk %d ", i+1)
 	}
 

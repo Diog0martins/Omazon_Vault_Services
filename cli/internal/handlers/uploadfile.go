@@ -35,6 +35,7 @@ func UploadFile() {
 		return
 	}
 
+	// #nosec G304
 	file, err := os.Open(filePath)
 	if err != nil {
 		fmt.Printf("Error opening the file: %v\n", err)

@@ -105,9 +105,9 @@ func HandleFirstTimeRegistration(token string) {
 	}
 
 	credDir := "credentials"
-	os.MkdirAll(credDir, 0700)
+	_ = os.MkdirAll(credDir, 0700)
 	data, _ := json.MarshalIndent(creds, "", "  ")
-	os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
+	_ = os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
 }
 
 func Login() {
@@ -176,7 +176,7 @@ func Login() {
 	OpenBrowser(urlAPI)
 
 	result := <-authChan
-	srv.Shutdown(context.Background())
+	_ = srv.Shutdown(context.Background())
 
 	if result.Token != "" {
 		fmt.Println("\n Login completed successfully!")

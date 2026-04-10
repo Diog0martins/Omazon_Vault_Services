@@ -11,7 +11,7 @@ func DeleteFile() {
 
 	fmt.Print("Enter the File ID to delete: ")
 	var fileID string
-	fmt.Scanln(&fileID)
+	_, _ = fmt.Scanln(&fileID)
 
 	if fileID == "" {
 		fmt.Println(" Action cancelled.")

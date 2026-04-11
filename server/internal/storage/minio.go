@@ -12,10 +12,12 @@ import (
 )
 
 var minioClient *minio.Client
-var bucketName string = "filevault"
+var bucketName string
 
-func InitMinIO(endpoint string, id string, key string, ssl bool) error {
+func InitMinIO(endpoint string, id string, key string, ssl bool, bucket string) error {
 	var err error
+
+	bucketName = bucket
 
 	// Initialize minio client object.
 	minioClient, err = minio.New(endpoint, &minio.Options{
@@ -122,4 +124,20 @@ func GetObject(file_id string) ([]byte, error) {
 	}
 
 	return fileBytes, nil
+}
+
+func DeleteObject(file_id string) error {
+	err := minioClient.RemoveObject(
+		context.Background(),
+		bucketName,
+		file_id,
+		minio.RemoveObjectOptions{},
+	)
+
+	if err != nil {
+		log.Printf("Error deleting from MinIO: %v", err)
+		return err
+	}
+
+	return nil
 }

@@ -13,6 +13,7 @@ type Config struct {
 	MinioUser          string
 	MinioPassword      string
 	MinioUseSSL        bool
+	MinioBucket        string
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
@@ -49,6 +50,7 @@ func LoadConfig() *Config {
 		MinioUser:          getEnv("MINIO_USER", "admin"),
 		MinioPassword:      getEnv("MINIO_PASSWORD", "secret"),
 		MinioUseSSL:        useSSL,
+		MinioBucket:        getEnv("MINIO_BUCKET", "default-bucket"),
 		GoogleClientID:     getEnv("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret: getEnv("GOOGLE_CLIENT_SECRET", ""),
 		GoogleRedirectURL:  getEnv("GOOGLE_REDIRECT_URL", "http://localhost:8080/auth/callback"),

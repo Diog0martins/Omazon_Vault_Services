@@ -279,3 +279,23 @@ func GetFileChunks(ctx context.Context, fileID string) ([]ChunkPostgres, error) 
 	}
 	return chunks, nil
 }
+
+func DeleteFile(ctx context.Context, fileID string, ownerID string) error {
+	query := `DELETE FROM files WHERE id = $1 AND owner_id = $2`
+
+	result, err := DBConn.ExecContext(ctx, query, fileID, ownerID)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if rowsAffected == 0 {
+		return errors.New("file not found or access denied")
+	}
+
+	return nil
+}

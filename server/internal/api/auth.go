@@ -150,3 +150,50 @@ func HandleCallback(c *gin.Context) {
 
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(htmlForm))
 }
+
+// RegisterRequest defines the expected JSON payload from the CLI
+type RegisterRequest struct {
+	PublicKey           string `json:"public_key" binding:"required"`
+	EncryptedPrivateKey string `json:"encrypted_private_key" binding:"required"`
+	Salt                string `json:"salt" binding:"required"`
+}
+
+// HandleRegister receives the cryptographic material from the CLI and saves the user in the database
+func HandleRegister(c *gin.Context) {
+	var req RegisterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Printf("[Register Error] Invalid JSON payload from CLI: %v\n", err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payload format"})
+		return
+	}
+
+	emailStr, emailExists := c.Get("userEmail")
+	subStr, subExists := c.Get("userSub")
+
+	if !emailExists || !subExists {
+		log.Printf("[Register Error] Missing identity in context. Email exists? %v | Sub exists? %v\n", emailExists, subExists)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User identity not found in context"})
+		return
+	}
+
+	email := emailStr.(string)
+	oidcSubject := subStr.(string)
+
+	err := database.SaveUser(
+		c.Request.Context(),
+		oidcSubject,
+		email,
+		req.PublicKey,
+		req.EncryptedPrivateKey,
+		req.Salt,
+	)
+
+	if err != nil {
+		log.Printf("[Register Error] Database insertion failed for %s: %v\n", email, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register user in the database"})
+		return
+	}
+
+	log.Printf("[+] User successfully registered and keys stored: %s", email)
+	c.JSON(http.StatusCreated, gin.H{"message": "Tenant successfully created"})
+}

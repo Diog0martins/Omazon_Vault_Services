@@ -7,7 +7,6 @@ import (
 )
 
 func Router() *gin.Engine {
-
 	r := gin.Default()
 
 	// --- Public Routes
@@ -16,8 +15,8 @@ func Router() *gin.Engine {
 	r.GET("/auth/callback", HandleCallback)
 
 	protected := r.Group("/api")
-	// IMPORTANT: Client sending JWT still not implemented or is having error
-	//protected.Use(AuthMiddleware())
+
+	protected.Use(AuthMiddleware())
 
 	// --- Authenticated Routes
 	protected.GET("/ping", func(c *gin.Context) {
@@ -28,6 +27,9 @@ func Router() *gin.Engine {
 			"user":    email,
 		})
 	})
+
+	// Tenant Registration
+	protected.POST("/register", HandleRegister)
 
 	// File upload
 	protected.POST("/files", file.UploadFile)

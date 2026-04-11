@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log"
 	"omazon-vault-services/server/internal/api"
 	"omazon-vault-services/server/internal/config"
@@ -29,28 +28,13 @@ func main() {
 			log.Fatalf("Failed to create database schema: %v", err)
 		} else {
 			log.Println("[+] Database schema verified")
-			// TEST!
-			// TEST USER CREATION
-			err = database.SaveUser(
-				context.Background(),
-				"google-oauth2|test-subject-123", // oidc_subject
-				"test@test.com",                  // email
-				"dummy_public_key",               // public_key
-				"dummy_encrypted_private_key",    // encrypted_private_key
-				"dummy_salt",                     // salt
-			)
-			if err != nil {
-				log.Printf("Warning: failed to create testing user: %v", err)
-			} else {
-				log.Println("[+] Testing user (test@test.com) created in DB")
-			}
 		}
 	}
 
 	// ---------------------------
 	// Initialize MinIO
 	// ---------------------------
-	err = storage.InitMinIO(cfg.MinioEndpoint, cfg.MinioUser, cfg.MinioPassword, cfg.MinioUseSSL)
+	err = storage.InitMinIO(cfg.MinioEndpoint, cfg.MinioUser, cfg.MinioPassword, cfg.MinioUseSSL, cfg.MinioBucket)
 	if err != nil {
 		log.Println("Cannot connect to MinIO:", err)
 	} else {

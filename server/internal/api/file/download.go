@@ -24,15 +24,9 @@ func DownloadFile(c *gin.Context) {
 	log.Println("Dowloading File ", file_id)
 
 	userEmail, exists := c.Get("userEmail")
-	//SHOULD BE UNCOMMENTED
-	/* 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Not Authenticated"})
-		return
-	} */
-
-	//ONLY BECAUSE THERE IS NO REGISTER FOR NOW
 	if !exists {
-		userEmail = "test@test.com"
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Access denied: unauthenticated user"})
+		return
 	}
 
 	owner_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))

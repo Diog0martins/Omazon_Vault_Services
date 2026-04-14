@@ -12,15 +12,27 @@ import (
 
 func main() {
 
-	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "omazon://") {
+	if len(os.Args) > 1 {
+		input := os.Args[1]
 
-		if auth.GetSessionToken() == "" {
-			ui.Login()
+		if strings.HasPrefix(input, "omazon://public/") {
+			fmt.Println("Downloading...")
+			handlers.DownloadPublicLink(input)
+			return
 		}
-		if auth.GetSessionToken() != "" {
-			handlers.DownloadFromLink(os.Args[1])
+
+		if strings.HasPrefix(input, "omazon://download/") {
+			if auth.GetSessionToken() == "" {
+				fmt.Println("This file needs login")
+				ui.Login()
+			}
+
+			if auth.GetSessionToken() != "" {
+				fileID := strings.TrimPrefix(input, "omazon://download/")
+				handlers.DownloadFile(fileID)
+			}
+			return
 		}
-		return
 	}
 
 	if len(os.Args) < 2 {

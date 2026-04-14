@@ -67,10 +67,20 @@ func SendChunkToAPI(payload map[string]interface{}, token string) bool {
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
-	if err != nil || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated) {
+	if err != nil {
+
+		fmt.Printf("Network Error")
 		return false
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		serverMessage, _ := io.ReadAll(resp.Body)
+
+		fmt.Printf("The server refused the request (Status %d):\n", resp.StatusCode)
+		fmt.Printf("Message: %s\n", string(serverMessage))
+		return false
+	}
 
 	return true
 }

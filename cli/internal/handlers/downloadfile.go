@@ -67,9 +67,7 @@ func DownloadFile(providedID string) {
 		return
 	}
 
-	fmt.Print("\n Vault Password: ")
-	var password string
-	_, _ = fmt.Scanln(&password)
+	password := auth.ReadPasswordSecurely("Enter your Vault Password: ")
 
 	creds, _ := auth.LoadLocalCredentials()
 	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)

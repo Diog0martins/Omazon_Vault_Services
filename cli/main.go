@@ -20,19 +20,6 @@ func main() {
 			handlers.DownloadPublicLink(input)
 			return
 		}
-
-		if strings.HasPrefix(input, "omazon://download/") {
-			if auth.GetSessionToken() == "" {
-				fmt.Println("This file needs login")
-				ui.Login()
-			}
-
-			if auth.GetSessionToken() != "" {
-				fileID := strings.TrimPrefix(input, "omazon://download/")
-				handlers.DownloadFile(fileID)
-			}
-			return
-		}
 	}
 
 	if len(os.Args) < 2 {

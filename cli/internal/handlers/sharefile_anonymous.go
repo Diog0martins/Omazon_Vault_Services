@@ -18,7 +18,6 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-// CreatePublicLink gera uma chave simétrica, cifra a DEK com ela e cria o link anónimo.
 func CreatePublicLink() {
 	fmt.Println("\n Generating Anonymous Link")
 
@@ -33,7 +32,7 @@ func CreatePublicLink() {
 	}
 
 	client := &http.Client{}
-	dlUrl := fmt.Sprintf("http://localhost:8080/api/download/%s", fileID)
+	dlUrl := fmt.Sprintf("http://localhost:8080/api/files/%s", fileID)
 	reqDL, _ := http.NewRequest("GET", dlUrl, nil)
 	reqDL.Header.Set("Authorization", "Bearer "+token)
 
@@ -53,9 +52,7 @@ func CreatePublicLink() {
 	var dlResp DownloadResponse
 	json.NewDecoder(respDL.Body).Decode(&dlResp)
 
-	fmt.Print(" Vault Password: ")
-	var password string
-	fmt.Scanln(&password)
+	password := auth.ReadPasswordSecurely("Enter your Vault Password: ")
 
 	creds, _ := auth.LoadLocalCredentials()
 	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
@@ -100,7 +97,7 @@ func CreatePublicLink() {
 		return
 	}
 	defer respLink.Body.Close()
-	if respLink.StatusCode != http.StatusOK {
+	if respLink.StatusCode != http.StatusOK && respLink.StatusCode != http.StatusCreated {
 		serverMessage, _ := io.ReadAll(respLink.Body)
 
 		fmt.Printf("The server refused the request (Status %d):\n", respLink.StatusCode)
@@ -111,17 +108,21 @@ func CreatePublicLink() {
 	var linkResp struct {
 		PublicLinkID string `json:"public_link_id"`
 	}
-	json.NewDecoder(respLink.Body).Decode(&linkResp)
+
+	if err := json.NewDecoder(respLink.Body).Decode(&linkResp); err != nil {
+		fmt.Printf("Error reading server response: %v\n", err)
+		return
+	}
 
 	tokenBase64 := base64.URLEncoding.EncodeToString(publicToken)
-	finalLink := fmt.Sprintf("omazon-vault://public/%s#%s", linkResp.PublicLinkID, tokenBase64)
+	finalLink := fmt.Sprintf("omazon://public/%s#%s", linkResp.PublicLinkID, tokenBase64)
 
-	fmt.Printf(" %s\n\n", finalLink)
+	fmt.Printf("\nGenerated Link:\n%s\n\n", finalLink)
 }
 
 func DownloadPublicLink(fullLink string) {
 
-	prefix := "omazon-vault://public/"
+	prefix := "omazon://public/"
 	if !strings.HasPrefix(fullLink, prefix) {
 		fmt.Println("Invalid format")
 		return

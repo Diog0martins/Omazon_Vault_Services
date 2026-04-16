@@ -41,7 +41,7 @@ func ShowInteractiveMenu() {
 			handlers.DownloadFile("")
 
 		case "3":
-			handlers.CreateShareLinkForUser()
+			handlers.ShareInternal()
 
 		case "4":
 			handlers.CreatePublicLink()

@@ -11,15 +11,14 @@ import (
 	"omazon-vault-services/cli/internal/crypto"
 )
 
-func CreateShareLinkForUser() {
+func ShareInternal() {
+	fmt.Println("\nSharing File with a User")
 
-	fmt.Println("\n Generating Share Link")
-
-	fmt.Print("File ID ")
+	fmt.Print("File ID: ")
 	var fileID string
 	fmt.Scanln(&fileID)
 
-	fmt.Print(" User email:")
+	fmt.Print("User email: ")
 	var targetemail string
 	fmt.Scanln(&targetemail)
 
@@ -44,7 +43,6 @@ func CreateShareLinkForUser() {
 
 	if respPK.StatusCode != http.StatusOK {
 		serverMessage, _ := io.ReadAll(respPK.Body)
-
 		fmt.Printf("The server refused the request (Status %d):\n", respPK.StatusCode)
 		fmt.Printf("Message: %s\n", string(serverMessage))
 		return
@@ -59,7 +57,7 @@ func CreateShareLinkForUser() {
 	var targetPubKey [32]byte
 	copy(targetPubKey[:], targetPubKeyBytes)
 
-	dlUrl := fmt.Sprintf("http://localhost:8080/api/download/%s", fileID)
+	dlUrl := fmt.Sprintf("http://localhost:8080/api/files/%s", fileID)
 	reqDL, _ := http.NewRequest("GET", dlUrl, nil)
 	reqDL.Header.Set("Authorization", "Bearer "+token)
 
@@ -72,7 +70,6 @@ func CreateShareLinkForUser() {
 
 	if respDL.StatusCode != http.StatusOK {
 		serverMessage, _ := io.ReadAll(respDL.Body)
-
 		fmt.Printf("The server refused the request (Status %d):\n", respDL.StatusCode)
 		fmt.Printf("Message: %s\n", string(serverMessage))
 		return
@@ -81,9 +78,7 @@ func CreateShareLinkForUser() {
 	var dlResp DownloadResponse
 	json.NewDecoder(respDL.Body).Decode(&dlResp)
 
-	fmt.Print(" Vault Password; ")
-	var password string
-	fmt.Scanln(&password)
+	password := auth.ReadPasswordSecurely("Enter your Vault Password: ")
 
 	creds, _ := auth.LoadLocalCredentials()
 	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
@@ -120,20 +115,17 @@ func CreateShareLinkForUser() {
 
 	respShare, err := client.Do(reqShare)
 	if err != nil {
-		fmt.Println("Error registing at server")
+		fmt.Println("Error registering at server")
 		return
 	}
 	defer respShare.Body.Close()
 
-	if respShare.StatusCode != http.StatusOK {
+	if respShare.StatusCode != http.StatusOK && respShare.StatusCode != http.StatusCreated {
 		serverMessage, _ := io.ReadAll(respShare.Body)
-
 		fmt.Printf("The server refused the request (Status %d):\n", respShare.StatusCode)
 		fmt.Printf("Message: %s\n", string(serverMessage))
 		return
 	}
 
-	shareLink := fmt.Sprintf("omazon://download/%s", fileID)
-
-	fmt.Printf("\n %s\n", shareLink)
+	fmt.Println("The file has been shared.")
 }

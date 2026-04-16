@@ -29,22 +29,44 @@ func ListFiles(c *gin.Context) {
 		return
 	}
 
-	owner_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+	requester_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
 		return
 	}
+	ownedFiles, err := database.GetAllUserFiles(c.Request.Context(), requester_id)
+	if err != nil {
+		log.Printf("Error fetching owned files: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
+		return
+	}
 
-	filesMetadata, err := database.GetAllUserFiles(c.Request.Context(), owner_id)
+	sharedFiles, err := database.GetAllSharedWithMe(c.Request.Context(), requester_id)
+	if err != nil {
+		log.Printf("Error fetching shared files: %v", err)
+
+	}
+
+	/*filesMetadata, err := database.GetAllUserFiles(c.Request.Context(), requester_id)
 	if err != nil {
 		log.Printf("Error in database: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed fetching from Postgres"})
 		return
-	}
+	}*/
 
 	response := make(listFileResponse)
 
-	for _, dbFile := range filesMetadata {
+	for _, dbFile := range ownedFiles {
+		response[dbFile.ID] = FileInfo{
+			FileKey:           dbFile.EncryptedFileKey,
+			Metadata_nonce:    dbFile.Metadata_nonce,
+			File_key_nonce:    dbFile.File_key_nonce,
+			EncryptedMetadata: dbFile.EncryptedMetadata,
+			CreatedAt:         dbFile.CreatedAt.Format(time.RFC3339),
+		}
+	}
+
+	for _, dbFile := range sharedFiles {
 		response[dbFile.ID] = FileInfo{
 			FileKey:           dbFile.EncryptedFileKey,
 			Metadata_nonce:    dbFile.Metadata_nonce,

@@ -43,5 +43,16 @@ func Router() *gin.Engine {
 	// File downloading
 	protected.DELETE("/files/:id", file.DeleteFile)
 
+	//Get public Key of a user
+	protected.GET("/users/:email/public-key", file.GetPublicKeyByEmail)
+
+	//Internal Link generating
+	protected.POST("/share", file.HandleInternalShare)
+
+	protected.POST("/public-links", file.HandlePublicShare)
+
+	// Anonimous Links
+	r.GET("/api/public-links/:id", file.DownloadPublicFile)
+
 	return r
 }

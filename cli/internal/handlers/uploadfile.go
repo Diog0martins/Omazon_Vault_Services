@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	cryptoRand "crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	mathRand "math/rand"
 	"omazon-vault-services/cli/internal/api"
 	"omazon-vault-services/cli/internal/auth"
 	"omazon-vault-services/cli/internal/crypto"
@@ -78,54 +80,85 @@ func UploadFile() {
 	metaBase64 := base64.StdEncoding.EncodeToString(encryptedMetadata)
 	metaNonceBase64 := base64.StdEncoding.EncodeToString(metaNonce)
 
-	const chunkSize = 1024 * 1024
-	buffer := make([]byte, chunkSize)
-	chunkIndex := 0
+	// Incorporate chunk headers and footers
+	// for extra information
+	const maxBlockSize = 1024 * 1024
+	const headerSize = 5
+	const footerSize = 4
+	const dataSize = maxBlockSize - headerSize - footerSize
+
+	buffer := make([]byte, dataSize)
+	chunkIndex := uint32(0)
 
 	fmt.Printf(" Uploading '%s' in chunks...\n", fileInfo.Name())
 
 	var allChunks []map[string]interface{}
 
+	// Generate the real chunks
 	for {
 		bytesRead, err := file.Read(buffer)
-		isLast := (err == io.EOF)
 
-		var contentToEncrypt []byte
-		var paddingUsed int = 0
-
-		if isLast {
-			finalBlock := make([]byte, chunkSize)
-			copy(finalBlock, buffer[:bytesRead])
-			paddingUsed = chunkSize - bytesRead
-
-			// #nosec G115
-			binary.BigEndian.PutUint32(finalBlock[chunkSize-4:], uint32(paddingUsed))
-
-			contentToEncrypt = finalBlock
-		} else {
-			contentToEncrypt = buffer[:bytesRead]
+		if bytesRead == 0 && err == io.EOF && chunkIndex > 0 {
+			break
 		}
-		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(contentToEncrypt, dek)
 
-		chunkMetaJSON := fmt.Sprintf(`{"index": %d, "is_last": %t}`, chunkIndex, isLast)
-		chunkMetaBase64 := base64.StdEncoding.EncodeToString([]byte(chunkMetaJSON))
+		block := make([]byte, maxBlockSize)
+
+		// Header: [chunk_index] [is_dummy = 0]
+		binary.BigEndian.PutUint32(block[0:4], chunkIndex)
+		block[4] = 0
+
+		// Copy file data
+		copy(block[5:5+bytesRead], buffer[:bytesRead])
+
+		// Footer: [padding_length]
+		paddingUsed := dataSize - bytesRead
+		if paddingUsed > 0 {
+			// Fill with random padding
+			cryptoRand.Read(block[5+bytesRead : maxBlockSize-4])
+		}
+		binary.BigEndian.PutUint32(block[maxBlockSize-4:], uint32(paddingUsed))
+
+		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(block, dek)
 
 		chunkObject := map[string]interface{}{
-			"chunk_metadata":       chunkMetaBase64,
 			"encrypted_chunk_data": base64.StdEncoding.EncodeToString(encryptedChunk),
 			"nonce":                base64.StdEncoding.EncodeToString(chunkNonce),
+			"chunk_metadata":       base64.StdEncoding.EncodeToString([]byte("{}")),
 		}
 		allChunks = append(allChunks, chunkObject)
 
-		if isLast {
+		if err == io.EOF {
 			break
 		}
 		chunkIndex++
-		fmt.Printf("\r chunk %d...", chunkIndex)
 	}
 
-	fmt.Println("\nSending file")
+	//  Generate dummy chunks
+	numDummies := mathRand.Intn(4) + 2
+	for i := 0; i < numDummies; i++ {
+		block := make([]byte, maxBlockSize)
+		cryptoRand.Read(block)
 
+		binary.BigEndian.PutUint32(block[0:4], 999999) // Índice irrealista
+		block[4] = 1
+
+		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(block, dek)
+
+		chunkObject := map[string]interface{}{
+			"encrypted_chunk_data": base64.StdEncoding.EncodeToString(encryptedChunk),
+			"nonce":                base64.StdEncoding.EncodeToString(chunkNonce),
+			"chunk_metadata":       base64.StdEncoding.EncodeToString([]byte("{}")),
+		}
+		allChunks = append(allChunks, chunkObject)
+	}
+
+	// Shuffle chunks
+	mathRand.Shuffle(len(allChunks), func(i, j int) {
+		allChunks[i], allChunks[j] = allChunks[j], allChunks[i]
+	})
+
+	fmt.Printf("\nSending %d chunks\n", len(allChunks))
 	payload := map[string]interface{}{
 		"encrypted_metadata": metaBase64,
 		"metadata_nonce":     metaNonceBase64,

@@ -118,31 +118,55 @@ func DownloadFile(providedID string) {
 	defer outFile.Close()
 
 	fmt.Println(" Decrypting and saving file")
-	for i, chunkData := range responseData.Chunks {
-		isLast := (i == len(responseData.Chunks)-1)
 
+	const maxBlockSize = 1024 * 1024
+	const headerSize = 5
+	const footerSize = 4
+	const dataSize = maxBlockSize - headerSize - footerSize
+
+	for i, chunkData := range responseData.Chunks {
 		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkData.EncryptedChunkData)
 		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunkData.Nonce)
 
 		decryptedChunk, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
 		if err != nil {
-			fmt.Printf(" Chunk Error %d \n", i)
+			fmt.Printf(" \n[Warning] Chunk %d decryption failed, skipping...\n", i+1)
+			continue
+		}
+
+		if len(decryptedChunk) < maxBlockSize {
+			continue
+		}
+
+		// Featch and get header
+		realIndex := binary.BigEndian.Uint32(decryptedChunk[0:4])
+		isDummy := decryptedChunk[4] == 1
+
+		// ignore dummies
+		if isDummy {
+			continue
+		}
+
+		// Fetch footer and remove padding
+		paddingSize := int(binary.BigEndian.Uint32(decryptedChunk[maxBlockSize-4:]))
+		realDataSize := dataSize - paddingSize
+
+		if realDataSize < 0 || realDataSize > dataSize {
+			realDataSize = 0
+		}
+
+		// Extract data
+		realData := decryptedChunk[5 : 5+realDataSize]
+
+		// Write in file
+		offset := int64(realIndex) * int64(dataSize)
+		_, err = outFile.WriteAt(realData, offset)
+		if err != nil {
+			fmt.Printf("\n Error writing chunk to disk: %v\n", err)
 			return
 		}
 
-		if isLast {
-
-			paddingSize := int(binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:]))
-			realDataSize := len(decryptedChunk) - paddingSize
-
-			if realDataSize < 0 || realDataSize > len(decryptedChunk) {
-				realDataSize = 0
-			}
-			decryptedChunk = decryptedChunk[:realDataSize]
-		}
-
-		_, _ = outFile.Write(decryptedChunk)
-		fmt.Printf("\rChunk %d ", i+1)
+		fmt.Printf("\r Processed block %d/%d ", i+1, len(responseData.Chunks))
 	}
 
 	fmt.Println("\nFile transferred and decrypted with success!")

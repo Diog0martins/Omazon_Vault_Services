@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"omazon-vault-services/cli/internal/auth"
 	"omazon-vault-services/cli/internal/crypto"
@@ -26,12 +27,17 @@ type DownloadResponse struct {
 	Chunks            []ChunkDownload `json:"file_data"`
 }
 
-func DownloadFile() {
-	fmt.Println("\n--- DOWNLOAD File ---")
-
-	fmt.Print("File ID: ")
+func DownloadFile(providedID string) {
 	var fileID string
-	_, _ = fmt.Scanln(&fileID)
+
+	if providedID != "" {
+		fileID = providedID
+		fmt.Printf("\n Downloading File %s...\n", fileID)
+	} else {
+		fmt.Println("\n--- DOWNLOAD File ---")
+		fmt.Print("File ID: ")
+		_, _ = fmt.Scanln(&fileID)
+	}
 
 	token := auth.GetSessionToken()
 	url := fmt.Sprintf("http://localhost:8080/api/files/%s", fileID)
@@ -41,11 +47,19 @@ func DownloadFile() {
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		fmt.Println(" Error contacting API or File not found")
+	if err != nil {
+		fmt.Println(" Error contacting API ")
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		serverMessage, _ := io.ReadAll(resp.Body)
+
+		fmt.Printf("The server refused the request (Status %d):\n", resp.StatusCode)
+		fmt.Printf("Message: %s\n", string(serverMessage))
+		return
+	}
 
 	var responseData DownloadResponse
 	if err := json.NewDecoder(resp.Body).Decode(&responseData); err != nil {
@@ -53,9 +67,7 @@ func DownloadFile() {
 		return
 	}
 
-	fmt.Print("\n Vault Password: ")
-	var password string
-	_, _ = fmt.Scanln(&password)
+	password := auth.ReadPasswordSecurely("Enter your Vault Password: ")
 
 	creds, _ := auth.LoadLocalCredentials()
 	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
@@ -88,10 +100,10 @@ func DownloadFile() {
 
 		fmt.Printf("\n File: %s (Size: %d bytes)\n", metadata.FileName, metadata.FileSize)
 	} else {
-		fmt.Println("\n Aviso: Não foi possível decifrar os metadados (nome original desconhecido).")
+		fmt.Println("\n Warning: Metadata could not be deciphered (original name unknown).")
 	}
 
-	savePath, err := dialog.File().Title("Guardar ficheiro como...").Save()
+	savePath, err := dialog.File().Title("Save File as...").Save()
 	if err != nil {
 		fmt.Println("Download Cancelled.")
 		return
@@ -119,12 +131,12 @@ func DownloadFile() {
 		}
 
 		if isLast {
-			// Lê o tamanho do padding escondido nos últimos 4 bytes
+
 			paddingSize := int(binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:]))
 			realDataSize := len(decryptedChunk) - paddingSize
 
 			if realDataSize < 0 || realDataSize > len(decryptedChunk) {
-				realDataSize = 0 // Proteção contra corrupção severa
+				realDataSize = 0
 			}
 			decryptedChunk = decryptedChunk[:realDataSize]
 		}

@@ -38,13 +38,13 @@ func ShowInteractiveMenu() {
 			handlers.UploadFile()
 
 		case "2":
-			handlers.DownloadFile()
+			handlers.DownloadFile("")
 
 		case "3":
-			handlers.CreateShareLinkForUser()
+			handlers.ShareInternal()
 
 		case "4":
-			fmt.Println(" In development...")
+			handlers.CreatePublicLink()
 
 		case "5":
 			handlers.ListFiles()

@@ -29,23 +29,39 @@ func DownloadFile(c *gin.Context) {
 		return
 	}
 
-	owner_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+	requester_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
 		return
 	}
 
-	postgresFile, err := database.GetFileByID(c, file_id, owner_id)
-	if err != nil {
-		log.Printf("Postgres error: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed fetching Postgres"})
-		return
+	var encryptedKey []byte
+	var keyNonce []byte
+	var postgresFile database.FilePostgres
+
+	postgresFile, err = database.GetFileByID(c.Request.Context(), file_id, requester_id)
+
+	if err == nil {
+		encryptedKey = postgresFile.EncryptedFileKey
+		keyNonce = postgresFile.File_key_nonce
+	} else {
+		sharedPerm, err := database.GetSharedPermission(c, file_id, requester_id)
+		if err != nil {
+			log.Printf("Access denied for user %s on file %s", userEmail, file_id)
+			c.JSON(http.StatusForbidden, gin.H{"error": "No permission to access this file"})
+			return
+		}
+
+		encryptedKey = sharedPerm.EncryptedFileKey
+		keyNonce = sharedPerm.FileKeyNonce
+
+		postgresFile, _ = database.GetFileByIDOnly(c, file_id)
 	}
 
 	var fileData downloadFileResponse
-	fileData.File_Key = postgresFile.EncryptedFileKey
+	fileData.File_Key = encryptedKey
 	fileData.Metadata_nonce = postgresFile.Metadata_nonce
-	fileData.File_key_nonce = postgresFile.File_key_nonce
+	fileData.File_key_nonce = keyNonce
 	fileData.File_metadata = postgresFile.EncryptedMetadata
 
 	dbChunks, err := database.GetFileChunks(c.Request.Context(), file_id)
@@ -71,5 +87,53 @@ func DownloadFile(c *gin.Context) {
 	}
 
 	fileData.File_data = chunksData
+	c.JSON(http.StatusOK, fileData)
+}
+
+func DownloadPublicFile(c *gin.Context) {
+	public_link_id := c.Param("id")
+
+	log.Println("Download File from Public Link...", public_link_id)
+
+	shareLink, err := database.GetShareLinkByID(c.Request.Context(), public_link_id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Invalid Link"})
+		return
+	}
+
+	postgresFile, err := database.GetFileByIDOnly(c.Request.Context(), shareLink.FileID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "File Not Found"})
+		return
+	}
+
+	var fileData downloadFileResponse
+	fileData.File_Key = shareLink.EncryptedFileKey
+	fileData.File_key_nonce = shareLink.FileKeyNonce
+	fileData.Metadata_nonce = postgresFile.Metadata_nonce
+	fileData.File_metadata = postgresFile.EncryptedMetadata
+
+	dbChunks, err := database.GetFileChunks(c.Request.Context(), shareLink.FileID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Fail Getting chunks"})
+		return
+	}
+
+	var chunksData []file_data
+	for _, dbChunk := range dbChunks {
+		fileContent, err := storage.GetObject(string(dbChunk.MinioKey))
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error on Storage Server"})
+			return
+		}
+
+		chunksData = append(chunksData, file_data{
+			Nonce:                dbChunk.Nonce,
+			Encrypted_chunk_data: fileContent,
+		})
+	}
+
+	fileData.File_data = chunksData
+
 	c.JSON(http.StatusOK, fileData)
 }

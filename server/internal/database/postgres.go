@@ -81,7 +81,8 @@ func CreateSchema() error {
         file_id UUID NOT NULL REFERENCES files(id) ON DELETE CASCADE,
         user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         permission_type VARCHAR(50) NOT NULL CHECK (permission_type IN ('READ', 'WRITE')),
-        encrypted_file_key BYTEA NOT NULL,            
+        encrypted_file_key BYTEA NOT NULL, 
+		nonce_file_key BYTEA NOT NULL,           
         created_at TIMESTAMP(0) DEFAULT CURRENT_TIMESTAMP(0),
         updated_at TIMESTAMP(0) DEFAULT CURRENT_TIMESTAMP(0),
         UNIQUE (file_id, user_id)
@@ -89,9 +90,9 @@ func CreateSchema() error {
 
     CREATE TABLE IF NOT EXISTS share_links (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        file_id UUID NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-        hash_token TEXT NOT NULL UNIQUE,            
-        encrypted_file_key TEXT,                     
+        file_id UUID NOT NULL REFERENCES files(id) ON DELETE CASCADE,            
+        encrypted_file_key BYTEA NOT NULL, 
+		nonce_file_key BYTEA NOT NULL,                    
         is_anonymous BOOLEAN DEFAULT TRUE,
         created_at TIMESTAMP(0) DEFAULT CURRENT_TIMESTAMP(0),
         expires_at TIMESTAMP(0) DEFAULT NULL
@@ -295,6 +296,166 @@ func DeleteFile(ctx context.Context, fileID string, ownerID string) error {
 
 	if rowsAffected == 0 {
 		return errors.New("file not found or access denied")
+	}
+
+	return nil
+}
+
+type FilePermissionPostgres struct {
+	EncryptedFileKey []byte
+	FileKeyNonce     []byte
+}
+
+func GetPublicKey(ctx context.Context, email string) (string, error) {
+	var publicKey string
+
+	query := "SELECT public_key FROM users WHERE email = $1"
+
+	err := DBConn.QueryRowContext(ctx, query, email).Scan(&publicKey)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", errors.New("utilizador não encontrado")
+		}
+		return "", err
+	}
+
+	return publicKey, nil
+}
+
+func GetSharedPermission(ctx context.Context, fileID string, userID string) (FilePermissionPostgres, error) {
+	query := `
+        SELECT encrypted_file_key, nonce_file_key 
+        FROM file_permission 
+        WHERE file_id = $1 AND user_id = $2;
+    `
+
+	var p FilePermissionPostgres
+	err := DBConn.QueryRowContext(ctx, query, fileID, userID).Scan(
+		&p.EncryptedFileKey,
+		&p.FileKeyNonce,
+	)
+
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return FilePermissionPostgres{}, errors.New("no shared permission found")
+		}
+		return FilePermissionPostgres{}, err
+	}
+
+	return p, nil
+}
+
+func GetFileByIDOnly(ctx context.Context, fileID string) (FilePostgres, error) {
+	query := `
+        SELECT id, owner_id, encrypted_metadata, nonce_metadata, created_at 
+        FROM files 
+        WHERE id = $1;
+    `
+
+	var f FilePostgres
+	err := DBConn.QueryRowContext(ctx, query, fileID).Scan(
+		&f.ID,
+		&f.OwnerID,
+		&f.EncryptedMetadata,
+		&f.Metadata_nonce,
+		&f.CreatedAt,
+	)
+
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return FilePostgres{}, errors.New("file not found")
+		}
+		return FilePostgres{}, err
+	}
+
+	return f, nil
+}
+
+func AddFilePermission(ctx context.Context, fileID, userID, permType string, encKey, nonce []byte) error {
+	query := `
+        INSERT INTO file_permission (file_id, user_id, permission_type, encrypted_file_key, nonce_file_key)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (file_id, user_id) DO UPDATE 
+        SET encrypted_file_key = EXCLUDED.encrypted_file_key,
+            nonce_file_key = EXCLUDED.nonce_file_key,
+            updated_at = CURRENT_TIMESTAMP(0);
+    `
+	_, err := DBConn.ExecContext(ctx, query, fileID, userID, permType, encKey, nonce)
+	return err
+}
+
+func GetAllSharedWithMe(ctx context.Context, userID string) ([]FilePostgres, error) {
+	query := `
+        SELECT f.id, f.owner_id, f.encrypted_metadata, fp.encrypted_file_key, 
+               f.nonce_metadata, fp.nonce_file_key, f.created_at
+        FROM files f
+        JOIN file_permission fp ON f.id = fp.file_id
+        WHERE fp.user_id = $1;
+    `
+
+	rows, err := DBConn.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	files := make([]FilePostgres, 0)
+	for rows.Next() {
+		var f FilePostgres
+		err := rows.Scan(
+			&f.ID, &f.OwnerID, &f.EncryptedMetadata,
+			&f.EncryptedFileKey, &f.Metadata_nonce,
+			&f.File_key_nonce, &f.CreatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+type ShareLinkPostgres struct {
+	ID               string
+	FileID           string
+	HashToken        string
+	EncryptedFileKey []byte
+	FileKeyNonce     []byte
+}
+
+func GetShareLinkByID(ctx context.Context, linkID string) (ShareLinkPostgres, error) {
+	query := `
+		SELECT id, file_id, encrypted_file_key, nonce_file_key 
+		FROM share_links 
+		WHERE id = $1;
+	`
+	var sl ShareLinkPostgres
+	err := DBConn.QueryRowContext(ctx, query, linkID).Scan(
+		&sl.ID,
+		&sl.FileID,
+		&sl.EncryptedFileKey,
+		&sl.FileKeyNonce,
+	)
+
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ShareLinkPostgres{}, errors.New("Link Expired or Not Found")
+		}
+		return ShareLinkPostgres{}, err
+	}
+	return sl, nil
+}
+
+func AddPublicLink(ctx context.Context, linkID, fileID string, encKey, nonce []byte) error {
+	query := `
+		INSERT INTO share_links (id, file_id, encrypted_file_key, nonce_file_key)
+		VALUES ($1, $2, $3, $4)
+	`
+
+	_, err := DBConn.ExecContext(ctx, query, linkID, fileID, encKey, nonce)
+
+	if err != nil {
+		return err
 	}
 
 	return nil

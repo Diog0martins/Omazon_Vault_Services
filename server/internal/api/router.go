@@ -1,13 +1,23 @@
 package api
 
 import (
+	"log"
 	"omazon-vault-services/server/internal/api/file"
 
 	"github.com/gin-gonic/gin"
 )
 
 func Router() *gin.Engine {
-	r := gin.Default()
+	r := gin.New()
+
+	err := r.SetTrustedProxies(nil)
+	if err != nil {
+		log.Printf("Failed to set trusted proxies: %v", err)
+	}
+
+	r.Use(RedactedLoggerMiddleware())
+
+	r.Use(gin.Recovery())
 
 	// --- Public Routes
 	r.GET("/health", getHealthData)
@@ -31,6 +41,9 @@ func Router() *gin.Engine {
 	// Tenant Registration
 	protected.POST("/register", HandleRegister)
 
+	// Sync user keys
+	protected.GET("/user/keys", HandleGetKeys)
+
 	// File upload
 	protected.POST("/files", file.UploadFile)
 
@@ -38,10 +51,10 @@ func Router() *gin.Engine {
 	protected.GET("/files", file.ListFiles)
 
 	// File downloading
-	protected.GET("/files/:id", file.DownloadFile)
+	protected.GET("/files/:id", RequireFilePermission("READ"), file.DownloadFile)
 
 	// File downloading
-	protected.DELETE("/files/:id", file.DeleteFile)
+	protected.DELETE("/files/:id", RequireFilePermission("OWNER"), file.DeleteFile)
 
 	//Get public Key of a user
 	protected.GET("/users/:email/public-key", file.GetPublicKeyByEmail)

@@ -1,12 +1,10 @@
 package handlers
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"omazon-vault-services/cli/internal/auth"
-	"omazon-vault-services/cli/internal/crypto"
 )
 
 type FileInfo struct {
@@ -15,6 +13,7 @@ type FileInfo struct {
 	MetadataNonce     string `json:"metadata_nonce"`
 	FileKey           string `json:"file_key"`
 	FileKeyNonce      string `json:"file_key_nonce"`
+	CreatedAt         string `json:"created_at"`
 }
 
 func ListFiles() {
@@ -26,7 +25,6 @@ func ListFiles() {
 		return
 	}
 
-	// 1. Fetch file list from the API
 	req, _ := http.NewRequest("GET", "http://localhost:8080/api/files", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -44,58 +42,17 @@ func ListFiles() {
 		return
 	}
 
-	// 2. Ask for Vault Password securely (input hidden)
-	password := auth.ReadPasswordSecurely("Enter your Vault Password: ")
+	fmt.Println("\n YOUR FILES (Encrypted Metadata):")
+	fmt.Println("-------------------------------------------------------------------------")
 
-	// 3. Load credentials and derive keys
-	creds, err := auth.LoadLocalCredentials()
-	if err != nil {
-		fmt.Println(" Error loading local session credentials.")
-		return
-	}
-
-	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
-	masterKey := crypto.DeriveMasterKey(password, saltBytes)
-
-	encPrivBytes, _ := base64.StdEncoding.DecodeString(creds.EncryptedPrivKey)
-	privKey, err := crypto.DecryptPrivateKey(encPrivBytes, masterKey)
-	if err != nil {
-		fmt.Println(" Error: Incorrect Password!")
-		return
-	}
-
-	fmt.Println("\n YOUR FILES:")
-	fmt.Println("--------------------------------------------------")
-
-	// 4. Decrypt DEK and Name for each file
 	for id, f := range files {
-		f.ID = id
-		// Decrypt DEK
-		fileKeyBytes, _ := base64.StdEncoding.DecodeString(f.FileKey)
-		fileKeyNonceBytes, _ := base64.StdEncoding.DecodeString(f.FileKeyNonce)
-
-		dek, err := crypto.DecryptDEKWithPrivateKey(fileKeyBytes, fileKeyNonceBytes, privKey)
-		if err != nil {
-			fmt.Printf(" ID: %s | [Key Decryption Error]\n", f.ID)
-			continue
+		date := f.CreatedAt
+		if date == "" {
+			date = "Unknown Date"
 		}
 
-		// Decrypt File Name
-		metaBytes, _ := base64.StdEncoding.DecodeString(f.EncryptedMetadata)
-		metaNonceBytes, _ := base64.StdEncoding.DecodeString(f.MetadataNonce)
-
-		decryptedMetaJSON, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek)
-		if err != nil {
-			fmt.Printf(" ID: %s | [Name Decryption Error]\n", f.ID)
-			continue
-		}
-
-		var metadata FileMetadata
-		if err := json.Unmarshal(decryptedMetaJSON, &metadata); err != nil {
-			fmt.Println("Error reading JSON:", err)
-		}
-
-		fmt.Printf(" ID: %s | Name: %s\n", f.ID, metadata.FileName)
+		fmt.Printf(" ID: %s | Date: %s \n", id, date)
 	}
-	fmt.Println("--------------------------------------------------")
+
+	fmt.Println("-------------------------------------------------------------------------")
 }

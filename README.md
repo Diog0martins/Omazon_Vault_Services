@@ -16,14 +16,14 @@ Omazon Vault Services is a secure, Zero-Knowledge file storage application. It f
 
 Before you begin, ensure you have the following installed on your system:
 
-* **Go:** Version 1.26 or higher
-* **Docker:** Docker Engine and Docker Compose
-* **Git:** For version control
-* **Google Cloud Console Account:** To generate OIDC credentials (Client ID and Secret)
+- **Go:** Version 1.26 or higher
+- **Docker:** Docker Engine and Docker Compose
+- **Git:** For version control
+- **Google Cloud Console Account:** To generate OIDC credentials (Client ID and Secret)
 
 ## ⚙️ Configuration
 
-The system requires environment variables to configure the Database (PostgreSQL), Storage (MinIO), and Google OIDC. 
+The system requires environment variables to configure the Database (PostgreSQL), Storage (MinIO), and Google OIDC.
 
 Create a `.env` file in the root directory of the project and paste the following template, replacing the placeholders with your actual values:
 
@@ -45,10 +45,12 @@ MINIO_ENDPOINT="localhost:9000"
 MINIO_USER="admin"
 MINIO_PASSWORD="your-secure-minio-password"
 MINIO_USE_SSL="false"
+MINIO_BUCKET="bucket-name"
 
 # API Server Configuration
 PORT="8080"
 ```
+
 _NOTE: Ensure your passwords match in the `.env` file before starting the Docker containers for the first time._
 
 ---
@@ -105,6 +107,7 @@ Once logged in, you will have access to the Interactive Menu:
  8. Logout
 >
 ```
+
 ---
 
 ### 🛡️ Security Note
@@ -112,5 +115,3 @@ Once logged in, you will have access to the Interactive Menu:
 - **Zero-Knowledge Architecture**: Your Vault Password is never sent to the server. Cryptographic keys are generated and used exclusively in your machine's RAM.
 
 - **Session Management**: Your session token is stored locally in the `credentials/session.json` file. Ensure this directory is kept secure and ignored in your `.gitignore`.
-
-// Test

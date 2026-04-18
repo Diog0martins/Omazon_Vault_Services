@@ -6,9 +6,19 @@ import (
 	"omazon-vault-services/server/internal/config"
 	"omazon-vault-services/server/internal/database"
 	"omazon-vault-services/server/internal/storage"
+
+	"github.com/gin-gonic/gin"
 )
 
 func main() {
+	// ---------------------------
+	// Initialize Security Logging
+	// ---------------------------
+	api.InitGlobalLogger()
+
+	// Redirect Gin's default logger to our redacting logger
+	gin.DefaultWriter = log.Writer()
+	gin.DefaultErrorWriter = log.Writer()
 
 	// Load configuration (environment variables, .env, etc.)
 	cfg := config.LoadConfig()

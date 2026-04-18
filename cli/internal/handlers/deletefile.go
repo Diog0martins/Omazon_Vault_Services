@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"omazon-vault-services/cli/internal/auth"
+	"omazon-vault-services/cli/internal/crypto"
 )
 
 func DeleteFile() {
@@ -15,6 +17,24 @@ func DeleteFile() {
 
 	if fileID == "" {
 		fmt.Println(" Action cancelled.")
+		return
+	}
+
+	password := auth.ReadPasswordSecurely("Enter your Vault Password to confirm deletion: ")
+
+	creds, err := auth.LoadLocalCredentials()
+	if err != nil {
+		fmt.Println(" Error loading local session credentials.")
+		return
+	}
+
+	saltBytes, _ := base64.StdEncoding.DecodeString(creds.Salt)
+	masterKey := crypto.DeriveMasterKey(password, saltBytes)
+
+	encPrivBytes, _ := base64.StdEncoding.DecodeString(creds.EncryptedPrivKey)
+	_, err = crypto.DecryptPrivateKey(encPrivBytes, masterKey)
+	if err != nil {
+		fmt.Println(" Error: Incorrect Password! Deletion cancelled.")
 		return
 	}
 

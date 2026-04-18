@@ -22,6 +22,14 @@ func ShareInternal() {
 	var targetemail string
 	fmt.Scanln(&targetemail)
 
+	fmt.Print("Permission (READ/WRITE): ")
+	var permission string
+	fmt.Scanln(&permission)
+
+	if permission != "READ" && permission != "WRITE" {
+		permission = "READ"
+	}
+
 	token := auth.GetSessionToken()
 	if token == "" {
 		fmt.Println("Do a login first.")
@@ -104,6 +112,7 @@ func ShareInternal() {
 	payload := map[string]string{
 		"file_id":        fileID,
 		"target_email":   targetemail,
+		"permission":     permission,
 		"encrypted_dek":  base64.StdEncoding.EncodeToString(newEncryptedDEK),
 		"file_key_nonce": base64.StdEncoding.EncodeToString(dekNonce),
 	}

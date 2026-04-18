@@ -126,3 +126,46 @@ func RegisterAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) {
 		fmt.Printf(" SERVER ERROR: The server responded with status code %d\n", resp.StatusCode)
 	}
 }
+
+// SyncKeysFromServer fetches the user's cryptographic keys from the server
+// and rebuilds the local session.json file.
+func SyncKeysFromServer(token string) {
+	req, err := http.NewRequest("GET", "http://localhost:8080/api/user/keys", nil)
+	if err != nil {
+		log.Println("Error creating request:", err)
+		return
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		fmt.Println(" Failed to sync keys from server.")
+		return
+	}
+	defer resp.Body.Close()
+
+	var keys struct {
+		PublicKey           string `json:"public_key"`
+		EncryptedPrivateKey string `json:"encrypted_private_key"`
+		Salt                string `json:"salt"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&keys); err != nil {
+		fmt.Println(" Error parsing keys from server.")
+		return
+	}
+
+	creds := auth.Credentials{
+		Token:            token,
+		PublicKey:        keys.PublicKey,
+		EncryptedPrivKey: keys.EncryptedPrivateKey,
+		Salt:             keys.Salt,
+	}
+
+	credDir := "credentials"
+	_ = os.MkdirAll(credDir, 0700)
+	data, _ := json.MarshalIndent(creds, "", "  ")
+	_ = os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
+}

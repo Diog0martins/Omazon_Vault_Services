@@ -184,14 +184,11 @@ func Login() {
 		if result.IsNew {
 			HandleFirstTimeRegistration(result.Token)
 		} else {
-			fmt.Println(" Welcome back! Your Vault is ready to use.")
+			fmt.Println(" Welcome back to Omazon Vault!")
+			api.SyncKeysFromServer(result.Token)
 		}
 
-		if err := auth.SaveTokenLocally(result.Token); err != nil {
-			fmt.Printf(" WARNING: Could not save the token: %v\n", err)
-		} else {
-			fmt.Println(" Session saved locally at: credentials/session.json")
-		}
+		fmt.Println(" Session saved locally at: credentials/session.json")
 	} else {
 		fmt.Println("\n Login failed. No token received.")
 	}

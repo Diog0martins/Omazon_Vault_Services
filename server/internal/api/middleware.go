@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"omazon-vault-services/server/internal/database"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -61,6 +62,64 @@ func AuthMiddleware() gin.HandlerFunc {
 		c.Set("userSub", claims.Subject)
 
 		// Continue to the next middleware or route handler.
+		c.Next()
+	}
+}
+
+// RequireFilePermission is a middleware that enforces authorization checks on file operations.
+func RequireFilePermission(requiredPerm string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		fileID := c.Param("id")
+		if fileID == "" {
+			c.Next()
+			return
+		}
+
+		userEmail, exists := c.Get("userEmail")
+		if !exists {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Access denied: unauthenticated"})
+			c.Abort()
+			return
+		}
+
+		userID, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
+			c.Abort()
+			return
+		}
+
+		perm, err := database.CheckFilePermission(c.Request.Context(), fileID, userID)
+		if err != nil {
+			log.Printf("[AUTHZ] Access denied for user %s on file %s", userEmail, fileID)
+			c.JSON(http.StatusForbidden, gin.H{"error": "Access denied for this file"})
+			c.Abort()
+			return
+		}
+
+		if perm == "OWNER" {
+			c.Next()
+			return
+		}
+
+		if requiredPerm == "OWNER" && perm != "OWNER" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Only the file owner can perform this action"})
+			c.Abort()
+			return
+		}
+
+		if requiredPerm == "WRITE" && perm != "WRITE" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Requires WRITE permission"})
+			c.Abort()
+			return
+		}
+
+		if requiredPerm == "READ" && (perm != "READ" && perm != "WRITE") {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Requires READ permission"})
+			c.Abort()
+			return
+		}
+
 		c.Next()
 	}
 }

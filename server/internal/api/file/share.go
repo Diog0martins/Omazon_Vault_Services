@@ -26,6 +26,7 @@ func HandleInternalShare(c *gin.Context) {
 	var req struct {
 		FileID       string `json:"file_id"`
 		TargetEmail  string `json:"target_email"`
+		Permission   string `json:"permission"`
 		EncryptedDEK string `json:"encrypted_dek"`
 		FileKeyNonce string `json:"file_key_nonce"`
 	}
@@ -33,6 +34,10 @@ func HandleInternalShare(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Data"})
 		return
+	}
+
+	if req.Permission != "READ" && req.Permission != "WRITE" {
+		req.Permission = "READ"
 	}
 
 	targetID, err := database.GetUserIDByEmail(c.Request.Context(), req.TargetEmail)
@@ -44,13 +49,13 @@ func HandleInternalShare(c *gin.Context) {
 	encKey, _ := base64.StdEncoding.DecodeString(req.EncryptedDEK)
 	nonce, _ := base64.StdEncoding.DecodeString(req.FileKeyNonce)
 
-	err = database.AddFilePermission(c.Request.Context(), req.FileID, targetID, "READ", encKey, nonce)
+	err = database.AddFilePermission(c.Request.Context(), req.FileID, targetID, req.Permission, encKey, nonce)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Fail saving file"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "File Shared"})
+	c.JSON(http.StatusOK, gin.H{"message": "File Shared with " + req.Permission + " permission"})
 }
 
 func HandlePublicShare(c *gin.Context) {

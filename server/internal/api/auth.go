@@ -197,3 +197,20 @@ func HandleRegister(c *gin.Context) {
 	log.Printf("[+] User successfully registered and keys stored: %s", email)
 	c.JSON(http.StatusCreated, gin.H{"message": "Tenant successfully created"})
 }
+
+// HandleGetKeys returns the cryptographic material for an existing user
+func HandleGetKeys(c *gin.Context) {
+	emailStr, exists := c.Get("userEmail")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User identity not found in context"})
+		return
+	}
+
+	keys, err := database.GetUserKeys(c.Request.Context(), emailStr.(string))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve user keys from database"})
+		return
+	}
+
+	c.JSON(http.StatusOK, keys)
+}

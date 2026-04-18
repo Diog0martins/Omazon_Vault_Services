@@ -460,3 +460,37 @@ func AddPublicLink(ctx context.Context, linkID, fileID string, encKey, nonce []b
 
 	return nil
 }
+
+func CheckFilePermission(ctx context.Context, fileID string, userID string) (string, error) {
+	var ownerID string
+	err := DBConn.QueryRowContext(ctx, "SELECT owner_id FROM files WHERE id = $1", fileID).Scan(&ownerID)
+	if err != nil {
+		return "", errors.New("file not found")
+	}
+	if ownerID == userID {
+		return "OWNER", nil
+	}
+
+	var permType string
+	err = DBConn.QueryRowContext(ctx, "SELECT permission_type FROM file_permission WHERE file_id = $1 AND user_id = $2", fileID, userID).Scan(&permType)
+	if err != nil {
+		return "", errors.New("access denied")
+	}
+
+	return permType, nil
+}
+
+type UserKeys struct {
+	PublicKey           string `json:"public_key"`
+	EncryptedPrivateKey string `json:"encrypted_private_key"`
+	Salt                string `json:"salt"`
+}
+
+// GetUserKeys retrieves the user's salt and private key from PostgreSQL
+func GetUserKeys(ctx context.Context, email string) (UserKeys, error) {
+	var keys UserKeys
+	query := "SELECT public_key, encrypted_private_key, salt FROM users WHERE email = $1"
+
+	err := DBConn.QueryRowContext(ctx, query, email).Scan(&keys.PublicKey, &keys.EncryptedPrivateKey, &keys.Salt)
+	return keys, err
+}

@@ -494,3 +494,26 @@ func GetUserKeys(ctx context.Context, email string) (UserKeys, error) {
 	err := DBConn.QueryRowContext(ctx, query, email).Scan(&keys.PublicKey, &keys.EncryptedPrivateKey, &keys.Salt)
 	return keys, err
 }
+
+func CheckIfAdminExists(ctx context.Context) (bool, error) {
+
+	var count int
+
+	err := DBConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&count)
+
+	if err != nil {
+		return false, err
+	}
+
+	return count > 0, nil
+}
+
+func CreateFirstAdmin(ctx context.Context, email string) error {
+
+	query := `UPDATE users 
+		SET role = 'admin'
+		WHERE email = $1
+	`
+	_, err := DBConn.ExecContext(ctx, query, email)
+	return err
+}

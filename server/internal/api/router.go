@@ -7,6 +7,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var BootstrapToken string
+
 func Router() *gin.Engine {
 	r := gin.New()
 
@@ -23,6 +25,7 @@ func Router() *gin.Engine {
 	r.GET("/health", getHealthData)
 	r.GET("/auth/login", HandleLogin)
 	r.GET("/auth/callback", HandleCallback)
+	r.POST("/api/setup/admin", SetupAdminHandler)
 
 	protected := r.Group("/api")
 

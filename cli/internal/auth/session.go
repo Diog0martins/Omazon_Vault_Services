@@ -175,3 +175,25 @@ func ReadPasswordSecurely(prompt string) string {
 
 	return string(bytePassword)
 }
+
+func SaveLocalCredentials(filename, email, pubKey, encPrivKey, salt string) error {
+	credDir := "credentials"
+	if err := os.MkdirAll(credDir, 0700); err != nil {
+		return err
+	}
+
+	filePath := filepath.Join(credDir, filename)
+
+	creds := Credentials{
+		PublicKey:        pubKey,
+		EncryptedPrivKey: encPrivKey,
+		Salt:             salt,
+	}
+
+	updatedData, err := json.MarshalIndent(creds, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(filePath, updatedData, 0600)
+}

@@ -33,6 +33,9 @@ func main() {
 	case "login":
 		ui.Login()
 		ui.ShowInteractiveMenu()
+
+	case "setup-admin":
+		handlers.RunSetupAdmin()
 	case "ping":
 		api.PingAPI()
 	case "status":

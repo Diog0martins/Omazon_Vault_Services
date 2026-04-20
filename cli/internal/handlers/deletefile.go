@@ -56,6 +56,10 @@ func DeleteFile() {
 	}
 	defer resp.Body.Close()
 
+	if auth.HandleSessionExpiration(resp.StatusCode) {
+		return
+	}
+
 	if resp.StatusCode == http.StatusOK {
 		fmt.Println(" File successfully deleted from Omazon Vault!")
 	} else {

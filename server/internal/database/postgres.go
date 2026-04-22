@@ -517,3 +517,118 @@ func CreateFirstAdmin(ctx context.Context, email string) error {
 	_, err := DBConn.ExecContext(ctx, query, email)
 	return err
 }
+
+func LogAdminAction(ctx context.Context, adminID, targetEmail, actionType, reason string) error {
+	query := `
+		INSERT INTO audit_logs (actor_id, target_id, action, justification)
+		SELECT $1, id, $2, $3
+		FROM users
+		WHERE email = $4
+	`
+
+	_, err := DBConn.ExecContext(ctx, query, adminID, actionType, reason, targetEmail)
+	return err
+}
+
+type UserMetadataResponse struct {
+	ID             string         `json:"id"`
+	Email          string         `json:"email"`
+	CreatedAt      time.Time      `json:"created_at"`
+	FileCount      int            `json:"file_count"`
+	TotalSizeBytes int64          `json:"total_size_bytes"`
+	Files          []FileMetadata `json:"files"`
+}
+
+type FileMetadata struct {
+	ID        string    `json:"id"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func GetUserMetadataByEmail(ctx context.Context, email string) (*UserMetadataResponse, error) {
+
+	var user UserMetadataResponse
+
+	userQuery := `
+		SELECT u.id, u.email, u.created_at, 
+		       COUNT(f.id) as file_count
+		FROM users u
+		LEFT JOIN files f ON u.id = f.owner_id
+		WHERE u.email = $1
+		GROUP BY u.id, u.email, u.created_at
+	`
+
+	err := DBConn.QueryRowContext(ctx, userQuery, email).Scan(
+		&user.ID, &user.Email, &user.CreatedAt, &user.FileCount,
+	)
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	filesQuery := `
+		SELECT id, created_at
+		FROM files
+		WHERE owner_id = $1
+		ORDER BY created_at DESC
+	`
+
+	rows, err := DBConn.QueryContext(ctx, filesQuery, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	user.Files = []FileMetadata{}
+
+	for rows.Next() {
+		var f FileMetadata
+		if err := rows.Scan(&f.ID, &f.CreatedAt); err != nil {
+			return nil, err
+		}
+		user.Files = append(user.Files, f)
+	}
+
+	return &user, nil
+}
+
+type UserListItem struct {
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func GetAllUsersMetadata(ctx context.Context) ([]UserListItem, error) {
+	query := `
+		SELECT u.id, u.email, u.role, u.created_at
+		FROM users u
+		ORDER BY u.created_at DESC
+	`
+
+	rows, err := DBConn.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users = make([]UserListItem, 0)
+
+	for rows.Next() {
+		var u UserListItem
+
+		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return users, nil
+}

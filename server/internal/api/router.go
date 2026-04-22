@@ -41,6 +41,14 @@ func Router() *gin.Engine {
 		})
 	})
 
+	// Admin Routes
+	adminRoutes := r.Group("/api/admin")
+	adminRoutes.Use(AuthMiddleware(), AdminOnly())
+	{
+		adminRoutes.GET("/users", ListAllUsers)
+		adminRoutes.GET("/users/:email", GetUserDetails)
+	}
+
 	// Tenant Registration
 	protected.POST("/register", HandleRegister)
 

@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"omazon-vault-services/server/internal/database"
+	"omazon-vault-services/server/internal/storage"
 
 	"github.com/gin-gonic/gin"
 )
@@ -44,4 +45,61 @@ func SetupAdminHandler(c *gin.Context) {
 	log.Printf("Token destroyed")
 
 	c.String(http.StatusCreated, "Admin created with success")
+}
+
+func ListAllUsers(c *gin.Context) {
+
+	ctx := c.Request.Context()
+
+	users, err := database.GetAllUsersMetadata(ctx)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "Error listing users"})
+		return
+	}
+
+	c.JSON(200, users)
+}
+
+func GetUserDetails(c *gin.Context) {
+	targetEmail := c.Param("email")
+	adminID := c.GetString("user_id")
+	reason := c.Query("reason")
+
+	if reason == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Justificação de auditoria é obrigatória."})
+		return
+	}
+
+	ctx := c.Request.Context()
+
+	err := database.LogAdminAction(ctx, adminID, targetEmail, "INSPECT_ACCOUNT", reason)
+	if err != nil {
+		log.Printf("Erro ao gravar auditoria: %v", err)
+	}
+
+	userDetails, err := database.GetUserMetadataByEmail(ctx, targetEmail)
+	if err != nil {
+
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "DB Error: " + err.Error()})
+		return
+	}
+
+	var totalSize int64 = 0
+
+	for i, f := range userDetails.Files {
+
+		size, err := storage.GetObjectSize(userDetails.ID, f.ID)
+
+		if err == nil {
+			totalSize += size
+			userDetails.Files[i].Size = size
+		} else {
+			log.Printf("warning: Fail reading file size %s/%s: %v", userDetails.ID, f.ID, err)
+			userDetails.Files[i].Size = 0
+		}
+	}
+
+	userDetails.TotalSizeBytes = totalSize
+
+	c.JSON(http.StatusOK, userDetails)
 }

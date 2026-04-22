@@ -141,3 +141,30 @@ func DeleteObject(file_id string) error {
 
 	return nil
 }
+
+func GetObjectSize(ownerID string, fileID string) (int64, error) {
+
+	prefixPath := ownerID + "/" + fileID + "/"
+
+	var totalSize int64 = 0
+
+	ctx := context.Background()
+	objectCh := minioClient.ListObjects(ctx, bucketName, minio.ListObjectsOptions{
+		Prefix:    prefixPath,
+		Recursive: true,
+	})
+
+	for object := range objectCh {
+		if object.Err != nil {
+			log.Printf("Error reading one chunk of file %s: %v", fileID, object.Err)
+			return 0, object.Err
+		}
+		totalSize += object.Size
+	}
+
+	if totalSize == 0 {
+		return 0, errors.New("Chunk not found")
+	}
+
+	return totalSize, nil
+}

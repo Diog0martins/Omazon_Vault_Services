@@ -57,9 +57,11 @@ func CreateSchema() error {
         created_at TIMESTAMP(0) DEFAULT CURRENT_TIMESTAMP(0)
     );
 
-    CREATE TABLE IF NOT EXISTS files (
+	CREATE TABLE IF NOT EXISTS files (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        parent_id UUID REFERENCES files(id) ON DELETE CASCADE,
+        version INTEGER DEFAULT 1,
         encrypted_metadata BYTEA NOT NULL, 
         encrypted_file_key BYTEA NOT NULL,
 		nonce_metadata BYTEA NOT NULL,    
@@ -143,16 +145,16 @@ func CheckUserExists(email string) (bool, error) {
 	return exists, err
 }
 
-func AddFile(ctx context.Context, ownerID string, encryptedMetadata []byte, encryptedFileKey []byte, nonce_metadata []byte, nonce_file_key []byte) (string, error) {
+func AddFile(ctx context.Context, ownerID string, encryptedMetadata []byte, encryptedFileKey []byte, nonce_metadata []byte, nonce_file_key []byte, parentID *string, version int) (string, error) {
 
 	query := `
-		INSERT INTO files (owner_id, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key) 
-		VALUES ($1, $2, $3, $4, $5) 
+		INSERT INTO files (owner_id, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, parent_id, version) 
+		VALUES ($1, $2, $3, $4, $5, $6, $7) 
 		RETURNING id;
 	`
 
 	var fileID string
-	err := DBConn.QueryRowContext(ctx, query, ownerID, encryptedMetadata, encryptedFileKey, nonce_metadata, nonce_file_key).Scan(&fileID)
+	err := DBConn.QueryRowContext(ctx, query, ownerID, encryptedMetadata, encryptedFileKey, nonce_metadata, nonce_file_key, parentID, version).Scan(&fileID)
 	if err != nil {
 		return "", err
 	}
@@ -163,6 +165,8 @@ func AddFile(ctx context.Context, ownerID string, encryptedMetadata []byte, encr
 type FilePostgres struct {
 	ID                string
 	OwnerID           string
+	ParentID          *string // Pointer to allow NULL values
+	Version           int
 	EncryptedMetadata []byte
 	EncryptedFileKey  []byte
 	Metadata_nonce    []byte
@@ -202,7 +206,7 @@ func GetFileByID(ctx context.Context, fileID string, ownerID string) (FilePostgr
 
 func GetAllUserFiles(ctx context.Context, ownerID string) ([]FilePostgres, error) {
 	query := `
-		SELECT id, owner_id, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
+		SELECT id, owner_id, parent_id, version, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
 		FROM files 
 		WHERE owner_id = $1;
 	`
@@ -221,6 +225,8 @@ func GetAllUserFiles(ctx context.Context, ownerID string) ([]FilePostgres, error
 		err := rows.Scan(
 			&f.ID,
 			&f.OwnerID,
+			&f.ParentID,
+			&f.Version,
 			&f.EncryptedMetadata,
 			&f.EncryptedFileKey,
 			&f.Metadata_nonce,
@@ -682,4 +688,35 @@ func UpdateUserRole(ctx context.Context, email, newRole string) error {
 	}
 
 	return nil
+}
+
+// GetFileVersions retrieves the base file and all its subsequent versions
+func GetFileVersions(ctx context.Context, fileID string, ownerID string) ([]FilePostgres, error) {
+	query := `
+		SELECT id, owner_id, parent_id, version, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
+		FROM files 
+		WHERE (id = $1 OR parent_id = $1) AND owner_id = $2
+		ORDER BY version DESC;
+	`
+
+	rows, err := DBConn.QueryContext(ctx, query, fileID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []FilePostgres
+	for rows.Next() {
+		var f FilePostgres
+		err := rows.Scan(
+			&f.ID, &f.OwnerID, &f.ParentID, &f.Version,
+			&f.EncryptedMetadata, &f.EncryptedFileKey,
+			&f.Metadata_nonce, &f.File_key_nonce, &f.CreatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, nil
 }

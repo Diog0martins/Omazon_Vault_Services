@@ -14,7 +14,8 @@ import (
 
 // Upload Request fields
 type uploadFileRequest struct {
-	//File_owner    string `json:"file_owner"`
+	ParentID       *string     `json:"parent_id"` // Nullable for base files
+	Version        int         `json:"version"`
 	File_metadata  []byte      `json:"encrypted_metadata"`
 	File_key       []byte      `json:"file_key"`
 	Metadata_nonce []byte      `json:"metadata_nonce"`
@@ -58,21 +59,24 @@ func UploadFile(c *gin.Context) {
 		return
 	}
 
-	file_id, err := database.AddFile(c, owner_id, req.File_metadata, req.File_key, req.Metadata_nonce, req.File_key_nonce)
+	version := req.Version
+	if version <= 0 {
+		version = 1
+	}
+
+	file_id, err := database.AddFile(c, owner_id, req.File_metadata, req.File_key, req.Metadata_nonce, req.File_key_nonce, req.ParentID, version)
 	if err != nil {
 		log.Printf("Error uploading file: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error Uploading File to Postgres"})
 		return
 	}
 
-	// 3. Processar e gravar cada chunk individualmente no MinIO e na tabela file_chunks
 	for i, chunk := range req.File_data {
 		chunkFileName := owner_id + "/" + file_id + "/chunk_" + strconv.Itoa(i)
 
 		fileStream := bytes.NewReader(chunk.Encrypted_chunk_data)
 		fileSize := int64(len(chunk.Encrypted_chunk_data))
 
-		// Guarda no MinIO
 		err = storage.StoreObject(fileStream, chunkFileName, fileSize)
 		if err != nil {
 			log.Printf("Error storing chunk in MinIO: %v", err)
@@ -80,7 +84,6 @@ func UploadFile(c *gin.Context) {
 			return
 		}
 
-		// Guarda metadados do Chunk no Postgres
 		err = database.AddFileChunk(c.Request.Context(), file_id, i, []byte(chunkFileName), chunk.Nonce)
 		if err != nil {
 			log.Printf("Error storing chunk in Postgres: %v", err)

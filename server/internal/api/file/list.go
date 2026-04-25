@@ -13,11 +13,14 @@ import (
 type listFileResponse map[string]FileInfo
 
 type FileInfo struct {
-	FileKey           []byte `json:"file_key"`
-	Metadata_nonce    []byte `json:"metadata_nonce"`
-	File_key_nonce    []byte `json:"file_key_nonce"`
-	EncryptedMetadata []byte `json:"encrypted_metadata"`
-	CreatedAt         string `json:"created_at"`
+	ID                string  `json:"id"`
+	ParentID          *string `json:"parent_id"`
+	Version           int     `json:"version"`
+	EncryptedMetadata []byte  `json:"encrypted_metadata"`
+	Metadata_nonce    []byte  `json:"metadata_nonce"`
+	FileKey           []byte  `json:"file_key"`
+	File_key_nonce    []byte  `json:"file_key_nonce"`
+	CreatedAt         string  `json:"created_at"`
 }
 
 func ListFiles(c *gin.Context) {
@@ -54,10 +57,12 @@ func ListFiles(c *gin.Context) {
 		return
 	}*/
 
-	response := make(listFileResponse)
-
+	response := make(map[string]FileInfo)
 	for _, dbFile := range ownedFiles {
 		response[dbFile.ID] = FileInfo{
+			ID:                dbFile.ID,
+			ParentID:          dbFile.ParentID,
+			Version:           dbFile.Version,
 			FileKey:           dbFile.EncryptedFileKey,
 			Metadata_nonce:    dbFile.Metadata_nonce,
 			File_key_nonce:    dbFile.File_key_nonce,
@@ -68,6 +73,9 @@ func ListFiles(c *gin.Context) {
 
 	for _, dbFile := range sharedFiles {
 		response[dbFile.ID] = FileInfo{
+			ID:                dbFile.ID,
+			ParentID:          dbFile.ParentID,
+			Version:           dbFile.Version,
 			FileKey:           dbFile.EncryptedFileKey,
 			Metadata_nonce:    dbFile.Metadata_nonce,
 			File_key_nonce:    dbFile.File_key_nonce,

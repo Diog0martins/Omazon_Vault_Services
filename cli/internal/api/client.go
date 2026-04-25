@@ -68,11 +68,14 @@ func SendChunkToAPI(payload map[string]interface{}, token string) bool {
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-
 		fmt.Printf("Network Error")
 		return false
 	}
 	defer resp.Body.Close()
+
+	if auth.HandleSessionExpiration(resp.StatusCode) {
+		return false
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		serverMessage, _ := io.ReadAll(resp.Body)

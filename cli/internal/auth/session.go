@@ -178,6 +178,21 @@ func ReadPasswordSecurely(prompt string) string {
 	return string(bytePassword)
 }
 
+// HandleSessionExpiration checks if the server returned a 401 Unauthorized.
+// If so, it clears the local session securely, alerts the user, and exits the application.
+func HandleSessionExpiration(statusCode int) bool {
+	if statusCode == 401 {
+		fmt.Println("\n[!] Security Alert: Your session (JWT) has expired.")
+		fmt.Println("    Please run the application again to re-authenticate: go run cli/main.go login")
+
+		Logout()
+
+		os.Exit(0)
+		return true
+	}
+	return false
+}
+
 func SaveLocalCredentials(filename, email, pubKey, encPrivKey, salt string) error {
 	credDir := "credentials"
 	if err := os.MkdirAll(credDir, 0700); err != nil {

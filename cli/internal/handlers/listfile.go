@@ -30,11 +30,20 @@ func ListFiles() {
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		fmt.Println(" Error contacting the API or no files found.")
+	if err != nil {
+		fmt.Println(" Error contacting the API.")
 		return
 	}
 	defer resp.Body.Close()
+
+	if auth.HandleSessionExpiration(resp.StatusCode) {
+		return
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Println(" Error: No files found or server error.")
+		return
+	}
 
 	var files map[string]FileInfo
 	if err := json.NewDecoder(resp.Body).Decode(&files); err != nil || len(files) == 0 {

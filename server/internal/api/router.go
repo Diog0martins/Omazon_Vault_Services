@@ -46,8 +46,14 @@ func Router() *gin.Engine {
 	adminRoutes.Use(AuthMiddleware(), AdminOnly())
 	{
 		adminRoutes.GET("/users", ListAllUsers)
+		adminRoutes.DELETE("/users/:email", AdminDeleteUser)
 		adminRoutes.GET("/users/:email", GetUserDetails)
+		adminRoutes.DELETE("/users/:email/files/:file_id", AdminDeleteFile)
+		adminRoutes.POST("/update-role", HandleUpdateRole)
 	}
+
+	// Auth / Session Management
+	r.GET("/auth/role", HandleCheckRole)
 
 	// Tenant Registration
 	protected.POST("/register", HandleRegister)

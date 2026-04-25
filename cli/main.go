@@ -37,26 +37,6 @@ func main() {
 	case "setup-admin":
 		handlers.RunSetupAdmin()
 
-	case "admin":
-		if len(os.Args) < 3 {
-			fmt.Println("Uss: ./cli admin [list | inspect <email>]")
-			return
-		}
-
-		switch os.Args[2] {
-		case "inspect":
-			if len(os.Args) < 4 {
-				fmt.Println("Error: Need a email ")
-				return
-			}
-			email := os.Args[3]
-			handlers.RunInspectUser(email)
-		case "list":
-			handlers.RunListUsers()
-		default:
-			fmt.Println("Command not found. Use 'list' or 'inspect'.")
-		}
-
 	case "ping":
 		api.PingAPI()
 

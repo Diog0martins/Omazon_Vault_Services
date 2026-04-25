@@ -632,3 +632,54 @@ func GetAllUsersMetadata(ctx context.Context) ([]UserListItem, error) {
 
 	return users, nil
 }
+
+func DeleteUserCompletely(ctx context.Context, userID string) error {
+
+	query := "DELETE FROM files WHERE owner_id = $1"
+	_, err := DBConn.ExecContext(ctx, query, userID)
+	if err != nil {
+		return err
+	}
+
+	query1 := "DELETE FROM users WHERE id = $1"
+	_, err = DBConn.ExecContext(ctx, query1, userID)
+	return err
+}
+
+func GetUserRole(ctx context.Context, email string) (string, error) {
+	query := `SELECT role FROM users WHERE email = $1`
+
+	var role string
+	err := DBConn.QueryRowContext(ctx, query, email).Scan(&role)
+	if err != nil {
+
+		if err == sql.ErrNoRows {
+			return "user", nil
+		}
+
+		return "", err
+	}
+
+	if role == "" {
+		return "user", nil
+	}
+
+	return role, nil
+}
+
+func UpdateUserRole(ctx context.Context, email, newRole string) error {
+
+	query := `UPDATE users SET role = $1 WHERE email = $2`
+
+	result, err := DBConn.ExecContext(ctx, query, newRole, email)
+	if err != nil {
+		return err
+	}
+
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return err
+	}
+
+	return nil
+}

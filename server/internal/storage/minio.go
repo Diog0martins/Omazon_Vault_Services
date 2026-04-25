@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -167,4 +168,32 @@ func GetObjectSize(ownerID string, fileID string) (int64, error) {
 	}
 
 	return totalSize, nil
+}
+
+func DeleteUserFolder(prefixPath string) error {
+	ctx := context.Background()
+
+	if !strings.HasSuffix(prefixPath, "/") {
+		prefixPath += "/"
+	}
+
+	objectsCh := minioClient.ListObjects(ctx, bucketName, minio.ListObjectsOptions{
+		Prefix:    prefixPath,
+		Recursive: true,
+	})
+
+	for object := range objectsCh {
+		if object.Err != nil {
+			log.Printf("MinIO: Erro ao ler objeto no caminho %s: %v", prefixPath, object.Err)
+			continue
+		}
+
+		err := minioClient.RemoveObject(ctx, bucketName, object.Key, minio.RemoveObjectOptions{})
+		if err != nil {
+			log.Printf("MinIO: Erro a apagar %s: %v", object.Key, err)
+		}
+	}
+
+	log.Printf("MinIO: Pasta '%s' erradicada com sucesso.", prefixPath)
+	return nil
 }

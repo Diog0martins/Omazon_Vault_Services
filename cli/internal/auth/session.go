@@ -16,6 +16,7 @@ import (
 type Credentials struct {
 	Token            string `json:"token"`
 	IsNew            bool   `json:"is_new_user"`
+	Role             string `json:"role"`
 	PublicKey        string `json:"public_key"`
 	EncryptedPrivKey string `json:"encrypted_private_key"`
 	Salt             string `json:"salt"`
@@ -24,7 +25,7 @@ type Credentials struct {
 // SaveTokenLocally stores the session token in the local credentials file.
 // If the file already exists, the existing fields are preserved and only
 // the token is updated.
-func SaveTokenLocally(token string) error {
+func SaveTokenLocally(token, role string) error {
 	credDir := "credentials"
 	if err := os.MkdirAll(credDir, 0700); err != nil {
 		return err
@@ -42,6 +43,7 @@ func SaveTokenLocally(token string) error {
 	}
 
 	creds.Token = token
+	creds.Role = role
 
 	updatedData, err := json.MarshalIndent(creds, "", "  ")
 	if err != nil {

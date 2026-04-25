@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -139,5 +140,60 @@ func DeleteObject(file_id string) error {
 		return err
 	}
 
+	return nil
+}
+
+func GetObjectSize(ownerID string, fileID string) (int64, error) {
+
+	prefixPath := ownerID + "/" + fileID + "/"
+
+	var totalSize int64 = 0
+
+	ctx := context.Background()
+	objectCh := minioClient.ListObjects(ctx, bucketName, minio.ListObjectsOptions{
+		Prefix:    prefixPath,
+		Recursive: true,
+	})
+
+	for object := range objectCh {
+		if object.Err != nil {
+			log.Printf("Error reading one chunk of file %s: %v", fileID, object.Err)
+			return 0, object.Err
+		}
+		totalSize += object.Size
+	}
+
+	if totalSize == 0 {
+		return 0, errors.New("Chunk not found")
+	}
+
+	return totalSize, nil
+}
+
+func DeleteUserFolder(prefixPath string) error {
+	ctx := context.Background()
+
+	if !strings.HasSuffix(prefixPath, "/") {
+		prefixPath += "/"
+	}
+
+	objectsCh := minioClient.ListObjects(ctx, bucketName, minio.ListObjectsOptions{
+		Prefix:    prefixPath,
+		Recursive: true,
+	})
+
+	for object := range objectsCh {
+		if object.Err != nil {
+			log.Printf("MinIO: Erro ao ler objeto no caminho %s: %v", prefixPath, object.Err)
+			continue
+		}
+
+		err := minioClient.RemoveObject(ctx, bucketName, object.Key, minio.RemoveObjectOptions{})
+		if err != nil {
+			log.Printf("MinIO: Erro a apagar %s: %v", object.Key, err)
+		}
+	}
+
+	log.Printf("MinIO: Pasta '%s' erradicada com sucesso.", prefixPath)
 	return nil
 }

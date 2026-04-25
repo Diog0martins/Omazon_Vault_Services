@@ -1,14 +1,28 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"log"
 	"omazon-vault-services/server/internal/api"
 	"omazon-vault-services/server/internal/config"
 	"omazon-vault-services/server/internal/database"
 	"omazon-vault-services/server/internal/storage"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+func generateSecureToken() string {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "Error"
+	}
+
+	return fmt.Sprintf("Omazon-%s", hex.EncodeToString(bytes))
+}
 
 func main() {
 	// ---------------------------
@@ -39,6 +53,27 @@ func main() {
 		} else {
 			log.Println("[+] Database schema verified")
 		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	hasadmin, err := database.CheckIfAdminExists(ctx)
+	if err != nil {
+		log.Fatalf("Error verifying administrator: %v", err)
+	}
+
+	if !hasadmin {
+
+		token := generateSecureToken()
+		api.BootstrapToken = token
+
+		fmt.Println("No administrator detected.")
+		fmt.Printf("Use the token to create the first admin: %s\n", token)
+	} else {
+
+		api.BootstrapToken = ""
+		log.Println("Administrator already exists.")
 	}
 
 	// ---------------------------

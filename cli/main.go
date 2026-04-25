@@ -33,12 +33,19 @@ func main() {
 	case "login":
 		ui.Login()
 		ui.ShowInteractiveMenu()
+
+	case "setup-admin":
+		handlers.RunSetupAdmin()
+
 	case "ping":
 		api.PingAPI()
+
 	case "status":
 		auth.Status()
+
 	case "logout":
 		auth.Logout()
+
 	default:
 		fmt.Printf(" Comando desconhecido: '%s'\n", comando)
 		fmt.Println(" Comandos disponíveis: login, logout, status, ping")

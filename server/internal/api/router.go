@@ -7,6 +7,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var BootstrapToken string
+
 func Router() *gin.Engine {
 	r := gin.New()
 
@@ -23,6 +25,7 @@ func Router() *gin.Engine {
 	r.GET("/health", getHealthData)
 	r.GET("/auth/login", HandleLogin)
 	r.GET("/auth/callback", HandleCallback)
+	r.POST("/api/setup/admin", SetupAdminHandler)
 
 	protected := r.Group("/api")
 
@@ -37,6 +40,20 @@ func Router() *gin.Engine {
 			"user":    email,
 		})
 	})
+
+	// Admin Routes
+	adminRoutes := r.Group("/api/admin")
+	adminRoutes.Use(AuthMiddleware(), AdminOnly())
+	{
+		adminRoutes.GET("/users", ListAllUsers)
+		adminRoutes.DELETE("/users/:email", AdminDeleteUser)
+		adminRoutes.GET("/users/:email", GetUserDetails)
+		adminRoutes.DELETE("/users/:email/files/:file_id", AdminDeleteFile)
+		adminRoutes.POST("/update-role", HandleUpdateRole)
+	}
+
+	// Auth / Session Management
+	r.GET("/auth/role", HandleCheckRole)
 
 	// Tenant Registration
 	protected.POST("/register", HandleRegister)

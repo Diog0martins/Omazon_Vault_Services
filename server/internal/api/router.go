@@ -67,6 +67,9 @@ func Router() *gin.Engine {
 	// File listing
 	protected.GET("/files", file.ListFiles)
 
+	// File versions listing
+	protected.GET("/files/:id/versions", file.ListFileVersions)
+
 	// File downloading
 	protected.GET("/files/:id", RequireFilePermission("READ"), file.DownloadFile)
 

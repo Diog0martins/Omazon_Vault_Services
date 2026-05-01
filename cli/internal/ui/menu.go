@@ -75,12 +75,13 @@ func ShowInteractiveMenu() {
 		fmt.Println(" 5. List Files")
 		fmt.Println(" 6. Delete File")
 		fmt.Println(" 7. Session Status")
+		fmt.Println(" 8. View File History")
 
 		if isAdmin {
-			fmt.Println(" 8. Admin Panel")
-			fmt.Println(" 9. Logout")
+			fmt.Println(" 9. Admin Panel")
+			fmt.Println(" 10. Logout")
 		} else {
-			fmt.Println(" 8. Logout")
+			fmt.Println(" 9. Logout")
 		}
 
 		var choice string
@@ -112,6 +113,9 @@ func ShowInteractiveMenu() {
 			auth.Status()
 
 		case "8":
+			handlers.ListFileHistory()
+
+		case "9":
 			if isAdmin {
 				ShowAdminMenu()
 			} else {
@@ -120,7 +124,7 @@ func ShowInteractiveMenu() {
 				return
 			}
 
-		case "9":
+		case "10":
 			if isAdmin {
 				fmt.Println("\n Thanks for using Omazon Vault.")
 				auth.Logout()

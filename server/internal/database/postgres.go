@@ -690,12 +690,16 @@ func UpdateUserRole(ctx context.Context, email, newRole string) error {
 	return nil
 }
 
-// GetFileVersions retrieves the base file and all its subsequent versions
+// GetFileVersions retrieves the base file and all its subsequent versions dynamically
 func GetFileVersions(ctx context.Context, fileID string, ownerID string) ([]FilePostgres, error) {
 	query := `
+		WITH target_file AS (
+			SELECT COALESCE(parent_id, id) AS family_id FROM files WHERE id = $1 AND owner_id = $2
+		)
 		SELECT id, owner_id, parent_id, version, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
 		FROM files 
-		WHERE (id = $1 OR parent_id = $1) AND owner_id = $2
+		WHERE (id = (SELECT family_id FROM target_file) OR parent_id = (SELECT family_id FROM target_file)) 
+		AND owner_id = $2
 		ORDER BY version DESC;
 	`
 

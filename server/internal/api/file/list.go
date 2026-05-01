@@ -86,3 +86,44 @@ func ListFiles(c *gin.Context) {
 
 	c.JSON(http.StatusOK, response)
 }
+
+func ListFileVersions(c *gin.Context) {
+	fileID := c.Param("id")
+	userEmail, exists := c.Get("userEmail")
+
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Access denied"})
+		return
+	}
+
+	ownerID, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
+		return
+	}
+
+	dbVersions, err := database.GetFileVersions(c.Request.Context(), fileID, ownerID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed fetching file history"})
+		return
+	}
+
+	if len(dbVersions) == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "No history found or access denied"})
+		return
+	}
+
+	response := make(map[string]any)
+	for _, dbFile := range dbVersions {
+		response[dbFile.ID] = map[string]any{
+			"version":            dbFile.Version,
+			"encrypted_metadata": dbFile.EncryptedMetadata,
+			"metadata_nonce":     dbFile.Metadata_nonce,
+			"file_key":           dbFile.EncryptedFileKey,
+			"file_key_nonce":     dbFile.File_key_nonce,
+			"created_at":         dbFile.CreatedAt.Format(time.RFC3339),
+		}
+	}
+
+	c.JSON(http.StatusOK, response)
+}

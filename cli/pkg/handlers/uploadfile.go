@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"omazon-vault-services/cli/internal/api"
-	"omazon-vault-services/cli/internal/auth"
-	"omazon-vault-services/cli/internal/crypto"
+	"omazon-vault-services/cli/pkg/api"
+	"omazon-vault-services/cli/pkg/auth"
+	"omazon-vault-services/cli/pkg/crypto"
 
 	"github.com/sqweek/dialog"
 )

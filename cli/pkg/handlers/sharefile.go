@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"omazon-vault-services/cli/internal/auth"
-	"omazon-vault-services/cli/internal/crypto"
+	"omazon-vault-services/cli/pkg/auth"
+	"omazon-vault-services/cli/pkg/crypto"
 )
 
 func ShareInternal() {

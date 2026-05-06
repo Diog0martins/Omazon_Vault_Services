@@ -2,10 +2,10 @@ package main
 
 import (
 	"fmt"
-	"omazon-vault-services/cli/internal/api"
-	"omazon-vault-services/cli/internal/auth"
-	"omazon-vault-services/cli/internal/handlers"
-	"omazon-vault-services/cli/internal/ui"
+	"omazon-vault-services/cli/pkg/api"
+	"omazon-vault-services/cli/pkg/auth"
+	"omazon-vault-services/cli/pkg/handlers"
+	"omazon-vault-services/cli/pkg/ui"
 	"os"
 	"strings"
 )

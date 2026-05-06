@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"omazon-vault-services/cli/internal/auth"
+	"omazon-vault-services/cli/pkg/auth"
 )
 
 type FileInfo struct {

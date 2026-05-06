@@ -8,7 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"omazon-vault-services/cli/internal/auth"
+	"omazon-vault-services/cli/pkg/auth"
 	"os"
 	"path/filepath"
 )

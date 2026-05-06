@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"syscall"
 
+	"github.com/zalando/go-keyring"
 	"golang.org/x/term"
+)
+
+const (
+	keyringService = "omazon-vault"
+	keyringUser    = "session"
 )
 
 // Credentials represents the data stored locally for the user session
@@ -22,143 +27,89 @@ type Credentials struct {
 	Salt             string `json:"salt"`
 }
 
-// SaveTokenLocally stores the session token in the local credentials file.
-// If the file already exists, the existing fields are preserved and only
-// the token is updated.
-func SaveTokenLocally(token, role string) error {
-	credDir := "credentials"
-	if err := os.MkdirAll(credDir, 0700); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(credDir, "session.json")
-
+func loadFromKeyring() (Credentials, error) {
 	var creds Credentials
-
-	// Try to load existing credentials so other fields are not overwritten.
-	// #nosec G304
-	data, err := os.ReadFile(filePath)
-	if err == nil {
-		_ = json.Unmarshal(data, &creds)
-	}
-
-	creds.Token = token
-	creds.Role = role
-
-	updatedData, err := json.MarshalIndent(creds, "", "  ")
+	data, err := keyring.Get(keyringService, keyringUser)
 	if err != nil {
-		return err
+		return creds, err
 	}
-
-	return os.WriteFile(filePath, updatedData, 0600)
+	err = json.Unmarshal([]byte(data), &creds)
+	return creds, err
 }
 
-// GetSessionToken reads the session token from the local credentials file.
-// It returns an empty string if the file does not exist or cannot be parsed.
+func saveToKeyring(creds Credentials) error {
+	data, err := json.Marshal(creds)
+	if err != nil {
+		return err
+	}
+	return keyring.Set(keyringService, keyringUser, string(data))
+}
+
+func SaveSession(creds Credentials) error {
+	return saveToKeyring(creds)
+}
+
+func SaveTokenLocally(token, role string) error {
+	creds, err := loadFromKeyring()
+	if err != nil {
+		creds = Credentials{}
+	}
+	creds.Token = token
+	creds.Role = role
+	return saveToKeyring(creds)
+}
+
 func GetSessionToken() string {
-	filePath := filepath.Join("credentials", "session.json")
-	// #nosec G304
-	data, err := os.ReadFile(filePath)
+	creds, err := loadFromKeyring()
 	if err != nil {
 		return ""
 	}
-
-	var creds Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
-		return ""
-	}
-
 	return creds.Token
 }
 
-// Logout removes the local session file, effectively logging the user out.
 func Logout() {
-	filePath := filepath.Join("credentials", "session.json")
-	err := os.Remove(filePath)
+	err := keyring.Delete(keyringService, keyringUser)
 	if err != nil {
-		if os.IsNotExist(err) {
-			fmt.Println("No active session found.")
-		} else {
-			fmt.Printf("Error while logging out: %v\n", err)
-		}
+		fmt.Println("No active session found.")
 		return
 	}
-
 	fmt.Println("Logout completed successfully.")
 }
 
-// Status shows whether the user is currently online or offline based
-// on the presence of the local session file.
 func Status() {
-	filePath := filepath.Join("credentials", "session.json")
-	// #nosec G304
-	data, err := os.ReadFile(filePath)
+	creds, err := loadFromKeyring()
 	if err != nil {
 		fmt.Println("Status: Offline.")
 		return
 	}
-
-	var creds Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println("The session file is corrupted.")
-		return
-	}
-
 	fmt.Println("Status: Online.")
-
 	if creds.Token == "" {
 		fmt.Println("No access token found.")
 		return
 	}
-
-	// Show only the beginning of the token to avoid printing the full value.
 	tokenPreview := creds.Token
 	if len(tokenPreview) > 15 {
 		tokenPreview = tokenPreview[:15]
 	}
-
 	fmt.Printf("Access token detected (Start: %s...)\n", tokenPreview)
 }
 
-// LoadLocalCredentials loads all locally stored credentials from disk.
 func LoadLocalCredentials() (Credentials, error) {
-	var creds Credentials
-	data, err := os.ReadFile(filepath.Join("credentials", "session.json"))
-	if err != nil {
-		return creds, err
-	}
-
-	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println("Error reading JSON:", err)
-	}
-	return creds, err
+	return loadFromKeyring()
 }
 
-// GetMyPublicKey loads and decodes the user's public key from the local
-// credentials file. If it fails, it returns a zero-value [32]byte array.
 func GetMyPublicKey() [32]byte {
 	var pubKey [32]byte
-
-	filePath := filepath.Join("credentials", "session.json")
-	// #nosec G304
-	data, err := os.ReadFile(filePath)
+	creds, err := loadFromKeyring()
 	if err != nil {
-		fmt.Println("Error reading the JSON file.")
+		fmt.Println("Error reading from Keyring.")
 		return pubKey
 	}
-
-	var creds Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println("Error parsing session.json.")
-		return pubKey
-	}
-
 	pubBytes, err := base64.StdEncoding.DecodeString(creds.PublicKey)
 	if err != nil || len(pubBytes) != 32 {
 		fmt.Println("Error: no valid public key found.")
 		return pubKey
 	}
-
 	copy(pubKey[:], pubBytes)
 	return pubKey
 }
@@ -194,23 +145,10 @@ func HandleSessionExpiration(statusCode int) bool {
 }
 
 func SaveLocalCredentials(filename, email, pubKey, encPrivKey, salt string) error {
-	credDir := "credentials"
-	if err := os.MkdirAll(credDir, 0700); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(credDir, filename)
-
 	creds := Credentials{
 		PublicKey:        pubKey,
 		EncryptedPrivKey: encPrivKey,
 		Salt:             salt,
 	}
-
-	updatedData, err := json.MarshalIndent(creds, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(filePath, updatedData, 0600)
+	return saveToKeyring(creds)
 }

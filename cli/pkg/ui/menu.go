@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"omazon-vault-services/cli/pkg/api"
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
@@ -220,7 +222,11 @@ func HandleFirstTimeRegistration(token, role string) {
 }
 
 func Login() {
-	fmt.Println(" Starting login process for Omazon Vault...")
+	fmt.Println(" Starting secure login process for Omazon Vault...")
+
+	stateBytes := make([]byte, 16)
+	_, _ = rand.Read(stateBytes)
+	cliState := base64.URLEncoding.EncodeToString(stateBytes)
 
 	type AuthResult struct {
 		Token string
@@ -228,33 +234,41 @@ func Login() {
 		Role  string
 	}
 	authChan := make(chan AuthResult)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatalf("Failed to bind to a dynamic port: %v", err)
+	}
+	dynamicPort := listener.Addr().(*net.TCPAddr).Port
+
 	srv := &http.Server{
-		Addr:              ":9999",
 		ReadHeaderTimeout: 3 * time.Second,
 	}
 
-	// Start the HTTP server in a separate goroutine to handle the callback from the browser.
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// Only accept POST requests
 		if r.Method != http.MethodPost {
 			fmt.Fprintf(w, "Invalid request method. Expected POST.")
-			authChan <- AuthResult{Token: "", IsNew: false, Role: "user"}
+			authChan <- AuthResult{}
 			return
 		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-
-		// Parse the form data
 		if err := r.ParseForm(); err != nil {
 			fmt.Fprintf(w, "Error parsing form data.")
-			authChan <- AuthResult{Token: "", IsNew: false, Role: "user"}
+			authChan <- AuthResult{}
+			return
+		}
+
+		receivedState := r.FormValue("state")
+		if receivedState != cliState {
+			fmt.Fprintf(w, "SECURITY ALERT: State mismatch. Possible CSRF attack blocked.")
+			authChan <- AuthResult{}
 			return
 		}
 
 		token := r.FormValue("token")
 		isNewStr := r.FormValue("is_new")
 		role := r.FormValue("role")
-
 		if role == "" {
 			role = "user"
 		}
@@ -264,17 +278,19 @@ func Login() {
 			authChan <- AuthResult{Token: token, IsNew: (isNewStr == "true"), Role: role}
 		} else {
 			fmt.Fprintf(w, "Error: Token not received.")
-			authChan <- AuthResult{Token: "", IsNew: false, Role: "user"}
+			authChan <- AuthResult{}
 		}
 	})
 
 	go func() {
-		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		if err := srv.Serve(listener); err != http.ErrServerClosed {
 			log.Fatalf("CLI server error: %v", err)
 		}
 	}()
 
-	urlAPI := "http://localhost:8080/auth/login"
+	urlAPI := fmt.Sprintf("http://localhost:8080/auth/login?cli_port=%d&cli_state=%s",
+		dynamicPort, url.QueryEscape(cliState))
+
 	OpenBrowser(urlAPI)
 
 	result := <-authChan
@@ -289,9 +305,8 @@ func Login() {
 			fmt.Println(" Welcome back to Omazon Vault!")
 			api.SyncKeysFromServer(result.Token, result.Role)
 		}
-
 		fmt.Println(" Session securely saved to OS Keyring!")
 	} else {
-		fmt.Println("\n Login failed. No token received.")
+		fmt.Println("\n Login failed or was aborted due to security policies.")
 	}
 }

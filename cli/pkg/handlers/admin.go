@@ -9,7 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"omazon-vault-services/cli/internal/auth"
+	"omazon-vault-services/cli/pkg/auth"
 	"os"
 	"path/filepath"
 	"strings"

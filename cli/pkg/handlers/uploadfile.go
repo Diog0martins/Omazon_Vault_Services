@@ -9,22 +9,13 @@ import (
 	"fmt"
 	"io"
 	mathRand "math/rand"
-<<<<<<< HEAD:cli/pkg/handlers/uploadfile.go
+	"net/http"
 	"omazon-vault-services/cli/pkg/api"
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
 	"os"
-	"time"
-=======
-	"net/http"
-	"os"
 	"strings"
 	"time"
-
-	"omazon-vault-services/cli/internal/api"
-	"omazon-vault-services/cli/internal/auth"
-	"omazon-vault-services/cli/internal/crypto"
->>>>>>> ab2ade225fe7e492b32688a7e7a3fd406fc54a04:cli/internal/handlers/uploadfile.go
 
 	"github.com/sqweek/dialog"
 )

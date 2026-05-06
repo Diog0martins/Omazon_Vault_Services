@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"time"
 
-	// Reuse ALL existing CLI packages verbatim
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
 
@@ -135,7 +134,7 @@ func (a *App) StartGoogleLogin() error {
 		// Emit an event so the frontend can prompt for it.
 		wailsruntime.EventsEmit(a.ctx, "vault:first-time-setup", true)
 		// Save token so UnlockVault (first-time variant) can use it.
-		_ = auth.SaveTokenLocally(result.Token)
+		_ = auth.SaveTokenLocally(result.Token, "")
 	} else {
 		// Existing user: sync keys from server then wait for vault unlock.
 		syncKeysFromServer(result.Token)

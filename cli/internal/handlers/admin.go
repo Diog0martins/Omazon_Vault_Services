@@ -101,7 +101,7 @@ func updateLocalToAdmin() {
 	err = os.WriteFile(filePath, updatedData, 0600)
 
 	if err == nil {
-		fmt.Println(" [+] Local session updated to Admin. Please press Enter to refresh the menu.")
+		fmt.Println(" Local session updated to Admin. Please press Enter to refresh the menu.")
 	}
 }
 
@@ -300,9 +300,8 @@ func RunAdminDeleteFile(targetEmail string, fileID string) {
 }
 
 func RunAdminDeleteUser(targetEmail string) {
-	fmt.Printf("\n ELIMINAÇÃO TOTAL DE UTILIZADOR \n")
-	fmt.Printf("Alvo: %s\n", targetEmail)
-	fmt.Printf("Aviso: Isto vai apagar o perfil e TODOS os ficheiros deste utilizador no MinIO e PostgreSQL.\n")
+	fmt.Printf("\n Deleting User ...\n")
+	fmt.Printf("Target: %s\n", targetEmail)
 
 	reader := bufio.NewReader(os.Stdin)
 	fmt.Print("\nJustification: ")
@@ -310,7 +309,7 @@ func RunAdminDeleteUser(targetEmail string) {
 	reason = strings.TrimSpace(reason)
 
 	if reason == "" {
-		fmt.Println("Erro: Justificação é obrigatória.")
+		fmt.Println("Error: Justification is mandatory.")
 		return
 	}
 
@@ -329,7 +328,7 @@ func RunAdminDeleteUser(targetEmail string) {
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Fatalf("Erro de ligação: %v", err)
+		log.Fatalf("Conection Error: %v", err)
 	}
 	defer resp.Body.Close()
 

@@ -724,3 +724,24 @@ func GetFileVersions(ctx context.Context, fileID string, ownerID string) ([]File
 	}
 	return files, nil
 }
+
+// GetAffectedFilesForDelete retrieves the target file and any children that would be deleted by CASCADE
+func GetAffectedFilesForDelete(ctx context.Context, fileID string) ([]string, error) {
+	query := `SELECT id FROM files WHERE id = $1 OR parent_id = $1`
+
+	rows, err := DBConn.QueryContext(ctx, query, fileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var affectedIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		affectedIDs = append(affectedIDs, id)
+	}
+	return affectedIDs, nil
+}

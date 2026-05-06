@@ -129,17 +129,21 @@ func AdminDeleteFile(c *gin.Context) {
 		return
 	}
 
-	chunks, err := database.GetFileChunks(c.Request.Context(), fileID)
+	affectedIDs, err := database.GetAffectedFilesForDelete(ctx, fileID)
 	if err != nil {
-		log.Printf("Error fetching chunks for deletion: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch file components"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to calculate deletion scope"})
 		return
 	}
 
-	for _, chunk := range chunks {
-		err := storage.DeleteObject(string(chunk.MinioKey))
-		if err != nil {
-			log.Printf("Warning: Failed to delete chunk %s from MinIO: %v", chunk.MinioKey, err)
+	for _, targetID := range affectedIDs {
+		chunks, err := database.GetFileChunks(ctx, targetID)
+		if err == nil {
+			for _, chunk := range chunks {
+				err := storage.DeleteObject(string(chunk.MinioKey))
+				if err != nil {
+					log.Printf("Warning: Failed to delete chunk %s from MinIO: %v", chunk.MinioKey, err)
+				}
+			}
 		}
 	}
 

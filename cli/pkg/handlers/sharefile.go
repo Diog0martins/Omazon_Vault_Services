@@ -49,6 +49,10 @@ func ShareInternal() {
 	}
 	defer respPK.Body.Close()
 
+	if auth.HandleSessionExpiration(respPK.StatusCode) {
+		return
+	}
+
 	if respPK.StatusCode != http.StatusOK {
 		serverMessage, _ := io.ReadAll(respPK.Body)
 		fmt.Printf("The server refused the request (Status %d):\n", respPK.StatusCode)

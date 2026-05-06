@@ -10,7 +10,7 @@
 
 ## 📖 Overview
 
-Omazon Vault Services is a secure, Zero-Knowledge file storage application. It features end-to-end encryption (E2EE) using XChaCha20-Poly1305 and X25519, local key derivation via Argon2id, and strict logical separation between tenants. Authentication is handled via Google OpenID Connect (OIDC).
+Omazon Vault Services is a secure, Zero-Knowledge file storage application. It features end-to-end encryption (E2EE) using XChaCha20-Poly1305 and X25519, local key derivation via Argon2id, and strict logical separation between tenants. It also includes File Versioning capabilities and a Role-Based Admin Panel for support staff. Authentication is handled via Google OpenID Connect (OIDC).
 
 ## 📋 Prerequisites
 
@@ -101,12 +101,22 @@ Once logged in, you will have access to the Interactive Menu:
  2. Download a File
  3. Share Files with User
  4. Share Anonymous link
- 5. List Files
+ 5. List Files (Head View)
  6. Delete File
  7. Session Status
- 8. Logout
+ 8. View File History
+ 9. Admin Panel (If authorized)
+ 10. Logout
 >
 ```
+
+### 4\. Setup Admin (Optional)
+To configure the first administrative account, ensure the server is running with a valid Bootstrap Token and run the following command in a new terminal:
+```bash
+go run cli/main.go setup-admin
+```
+
+This will prompt you for the Bootstrap Token and target email to grant Admin privileges, unlocking the Admin Panel in the interactive menu.
 
 ---
 

@@ -124,13 +124,18 @@ func HandleCallback(c *gin.Context) {
 	}
 
 	isNewStr := "false"
+	userRole := "user"
+
 	if !exists {
 		isNewStr = "true"
 		log.Printf("New user detected: %s. Waiting for keys from the CLI.", profile.Email)
 	} else {
 		log.Printf("Existing user: %s", profile.Email)
+		roleFromDB, err := database.GetUserRole(ctx, profile.Email)
+		if err == nil && roleFromDB != "" {
+			userRole = roleFromDB
+		}
 	}
-
 	//cliRedirectURL := "http://localhost:9999/?token=" + rawIDToken + "&is_new=" + isNewStr
 	//c.Redirect(http.StatusTemporaryRedirect, cliRedirectURL)
 
@@ -144,6 +149,7 @@ func HandleCallback(c *gin.Context) {
 		<form method="POST" action="http://localhost:9999/">
 			<input type="hidden" name="token" value="` + rawIDToken + `">
 			<input type="hidden" name="is_new" value="` + isNewStr + `">
+			<input type="hidden" name="role" value="` + userRole + `">
 		</form>
 	</body>
 	</html>`
@@ -213,4 +219,25 @@ func HandleGetKeys(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, keys)
+}
+
+func HandleCheckRole(c *gin.Context) {
+
+	emailStr, exists := c.Get("userEmail")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User identity not found in context"})
+		return
+	}
+
+	email := emailStr.(string)
+
+	role, err := database.GetUserRole(c.Request.Context(), email)
+	if err != nil {
+		log.Printf("[Role Check Error] Failed to fetch role for %s: %v\n", email, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user role"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"role": role,
+	})
 }

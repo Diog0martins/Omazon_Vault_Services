@@ -53,6 +53,10 @@ func DownloadFile(providedID string) {
 	}
 	defer resp.Body.Close()
 
+	if auth.HandleSessionExpiration(resp.StatusCode) {
+		return
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		serverMessage, _ := io.ReadAll(resp.Body)
 

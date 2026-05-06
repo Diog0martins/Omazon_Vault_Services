@@ -41,6 +41,11 @@ func CreatePublicLink() {
 		return
 	}
 	defer respDL.Body.Close()
+
+	if auth.HandleSessionExpiration(respDL.StatusCode) {
+		return
+	}
+
 	if respDL.StatusCode != http.StatusOK {
 		serverMessage, _ := io.ReadAll(respDL.Body)
 
@@ -97,6 +102,11 @@ func CreatePublicLink() {
 		return
 	}
 	defer respLink.Body.Close()
+
+	if auth.HandleSessionExpiration(respLink.StatusCode) {
+		return
+	}
+
 	if respLink.StatusCode != http.StatusOK && respLink.StatusCode != http.StatusCreated {
 		serverMessage, _ := io.ReadAll(respLink.Body)
 

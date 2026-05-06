@@ -57,9 +57,11 @@ func CreateSchema() error {
         created_at TIMESTAMP(0) DEFAULT CURRENT_TIMESTAMP(0)
     );
 
-    CREATE TABLE IF NOT EXISTS files (
+	CREATE TABLE IF NOT EXISTS files (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        parent_id UUID REFERENCES files(id) ON DELETE CASCADE,
+        version INTEGER DEFAULT 1,
         encrypted_metadata BYTEA NOT NULL, 
         encrypted_file_key BYTEA NOT NULL,
 		nonce_metadata BYTEA NOT NULL,    
@@ -143,16 +145,16 @@ func CheckUserExists(email string) (bool, error) {
 	return exists, err
 }
 
-func AddFile(ctx context.Context, ownerID string, encryptedMetadata []byte, encryptedFileKey []byte, nonce_metadata []byte, nonce_file_key []byte) (string, error) {
+func AddFile(ctx context.Context, ownerID string, encryptedMetadata []byte, encryptedFileKey []byte, nonce_metadata []byte, nonce_file_key []byte, parentID *string, version int) (string, error) {
 
 	query := `
-		INSERT INTO files (owner_id, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key) 
-		VALUES ($1, $2, $3, $4, $5) 
+		INSERT INTO files (owner_id, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, parent_id, version) 
+		VALUES ($1, $2, $3, $4, $5, $6, $7) 
 		RETURNING id;
 	`
 
 	var fileID string
-	err := DBConn.QueryRowContext(ctx, query, ownerID, encryptedMetadata, encryptedFileKey, nonce_metadata, nonce_file_key).Scan(&fileID)
+	err := DBConn.QueryRowContext(ctx, query, ownerID, encryptedMetadata, encryptedFileKey, nonce_metadata, nonce_file_key, parentID, version).Scan(&fileID)
 	if err != nil {
 		return "", err
 	}
@@ -163,6 +165,8 @@ func AddFile(ctx context.Context, ownerID string, encryptedMetadata []byte, encr
 type FilePostgres struct {
 	ID                string
 	OwnerID           string
+	ParentID          *string // Pointer to allow NULL values
+	Version           int
 	EncryptedMetadata []byte
 	EncryptedFileKey  []byte
 	Metadata_nonce    []byte
@@ -202,7 +206,7 @@ func GetFileByID(ctx context.Context, fileID string, ownerID string) (FilePostgr
 
 func GetAllUserFiles(ctx context.Context, ownerID string) ([]FilePostgres, error) {
 	query := `
-		SELECT id, owner_id, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
+		SELECT id, owner_id, parent_id, version, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
 		FROM files 
 		WHERE owner_id = $1;
 	`
@@ -221,6 +225,8 @@ func GetAllUserFiles(ctx context.Context, ownerID string) ([]FilePostgres, error
 		err := rows.Scan(
 			&f.ID,
 			&f.OwnerID,
+			&f.ParentID,
+			&f.Version,
 			&f.EncryptedMetadata,
 			&f.EncryptedFileKey,
 			&f.Metadata_nonce,
@@ -493,4 +499,228 @@ func GetUserKeys(ctx context.Context, email string) (UserKeys, error) {
 
 	err := DBConn.QueryRowContext(ctx, query, email).Scan(&keys.PublicKey, &keys.EncryptedPrivateKey, &keys.Salt)
 	return keys, err
+}
+
+func CheckIfAdminExists(ctx context.Context) (bool, error) {
+
+	var count int
+
+	err := DBConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&count)
+
+	if err != nil {
+		return false, err
+	}
+
+	return count > 0, nil
+}
+
+func CreateFirstAdmin(ctx context.Context, email string) error {
+
+	query := `UPDATE users 
+		SET role = 'admin'
+		WHERE email = $1
+	`
+	_, err := DBConn.ExecContext(ctx, query, email)
+	return err
+}
+
+func LogAdminAction(ctx context.Context, adminID, targetEmail, actionType, reason string) error {
+	query := `
+		INSERT INTO audit_logs (actor_id, target_id, action, justification)
+		SELECT $1, id, $2, $3
+		FROM users
+		WHERE email = $4
+	`
+
+	_, err := DBConn.ExecContext(ctx, query, adminID, actionType, reason, targetEmail)
+	return err
+}
+
+type UserMetadataResponse struct {
+	ID             string         `json:"id"`
+	Email          string         `json:"email"`
+	CreatedAt      time.Time      `json:"created_at"`
+	FileCount      int            `json:"file_count"`
+	TotalSizeBytes int64          `json:"total_size_bytes"`
+	Files          []FileMetadata `json:"files"`
+}
+
+type FileMetadata struct {
+	ID        string    `json:"id"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func GetUserMetadataByEmail(ctx context.Context, email string) (*UserMetadataResponse, error) {
+
+	var user UserMetadataResponse
+
+	userQuery := `
+		SELECT u.id, u.email, u.created_at, 
+		       COUNT(f.id) as file_count
+		FROM users u
+		LEFT JOIN files f ON u.id = f.owner_id
+		WHERE u.email = $1
+		GROUP BY u.id, u.email, u.created_at
+	`
+
+	err := DBConn.QueryRowContext(ctx, userQuery, email).Scan(
+		&user.ID, &user.Email, &user.CreatedAt, &user.FileCount,
+	)
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	filesQuery := `
+		SELECT id, created_at
+		FROM files
+		WHERE owner_id = $1
+		ORDER BY created_at DESC
+	`
+
+	rows, err := DBConn.QueryContext(ctx, filesQuery, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	user.Files = []FileMetadata{}
+
+	for rows.Next() {
+		var f FileMetadata
+		if err := rows.Scan(&f.ID, &f.CreatedAt); err != nil {
+			return nil, err
+		}
+		user.Files = append(user.Files, f)
+	}
+
+	return &user, nil
+}
+
+type UserListItem struct {
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func GetAllUsersMetadata(ctx context.Context) ([]UserListItem, error) {
+	query := `
+		SELECT u.id, u.email, u.role, u.created_at
+		FROM users u
+		ORDER BY u.created_at DESC
+	`
+
+	rows, err := DBConn.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users = make([]UserListItem, 0)
+
+	for rows.Next() {
+		var u UserListItem
+
+		if err := rows.Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return users, nil
+}
+
+func DeleteUserCompletely(ctx context.Context, userID string) error {
+
+	query := "DELETE FROM files WHERE owner_id = $1"
+	_, err := DBConn.ExecContext(ctx, query, userID)
+	if err != nil {
+		return err
+	}
+
+	query1 := "DELETE FROM users WHERE id = $1"
+	_, err = DBConn.ExecContext(ctx, query1, userID)
+	return err
+}
+
+func GetUserRole(ctx context.Context, email string) (string, error) {
+	query := `SELECT role FROM users WHERE email = $1`
+
+	var role string
+	err := DBConn.QueryRowContext(ctx, query, email).Scan(&role)
+	if err != nil {
+
+		if err == sql.ErrNoRows {
+			return "user", nil
+		}
+
+		return "", err
+	}
+
+	if role == "" {
+		return "user", nil
+	}
+
+	return role, nil
+}
+
+func UpdateUserRole(ctx context.Context, email, newRole string) error {
+
+	query := `UPDATE users SET role = $1 WHERE email = $2`
+
+	result, err := DBConn.ExecContext(ctx, query, newRole, email)
+	if err != nil {
+		return err
+	}
+
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return err
+	}
+
+	return nil
+}
+
+// GetFileVersions retrieves the base file and all its subsequent versions dynamically
+func GetFileVersions(ctx context.Context, fileID string, ownerID string) ([]FilePostgres, error) {
+	query := `
+		WITH target_file AS (
+			SELECT COALESCE(parent_id, id) AS family_id FROM files WHERE id = $1 AND owner_id = $2
+		)
+		SELECT id, owner_id, parent_id, version, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
+		FROM files 
+		WHERE (id = (SELECT family_id FROM target_file) OR parent_id = (SELECT family_id FROM target_file)) 
+		AND owner_id = $2
+		ORDER BY version DESC;
+	`
+
+	rows, err := DBConn.QueryContext(ctx, query, fileID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []FilePostgres
+	for rows.Next() {
+		var f FilePostgres
+		err := rows.Scan(
+			&f.ID, &f.OwnerID, &f.ParentID, &f.Version,
+			&f.EncryptedMetadata, &f.EncryptedFileKey,
+			&f.Metadata_nonce, &f.File_key_nonce, &f.CreatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, nil
 }

@@ -61,7 +61,20 @@ func AuthMiddleware() gin.HandlerFunc {
 		c.Set("userEmail", claims.Email)
 		c.Set("userSub", claims.Subject)
 
-		// Continue to the next middleware or route handler.
+		var userID string
+		var userRole string
+
+		query := `SELECT id, role FROM users WHERE email = $1`
+		dbErr := database.DBConn.QueryRowContext(c.Request.Context(), query, claims.Email).Scan(&userID, &userRole)
+
+		if dbErr != nil {
+
+			userRole = "user"
+		}
+
+		c.Set("user_id", userID)
+		c.Set("user_role", userRole)
+
 		c.Next()
 	}
 }
@@ -116,6 +129,23 @@ func RequireFilePermission(requiredPerm string) gin.HandlerFunc {
 
 		if requiredPerm == "READ" && (perm != "READ" && perm != "WRITE") {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Requires READ permission"})
+			c.Abort()
+			return
+		}
+
+		c.Next()
+	}
+}
+
+func AdminOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+
+		role, exists := c.Get("user_role")
+
+		if !exists || role != "admin" {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": "Access Denied: Administrator privileges required.",
+			})
 			c.Abort()
 			return
 		}

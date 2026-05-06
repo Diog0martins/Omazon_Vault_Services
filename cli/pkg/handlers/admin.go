@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"omazon-vault-services/cli/pkg/auth"
 	"os"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -82,23 +81,14 @@ func sendToAPI(data SetupAdminRequest) {
 }
 
 func updateLocalToAdmin() {
-	filePath := filepath.Join("credentials", "session.json")
-
-	data, err := os.ReadFile(filePath)
+	creds, err := auth.LoadLocalCredentials()
 	if err != nil {
-		return
-	}
-
-	var creds auth.Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println(" Error updating local session file.")
+		fmt.Println(" Error updating local session.")
 		return
 	}
 
 	creds.Role = "admin"
-
-	updatedData, _ := json.MarshalIndent(creds, "", "  ")
-	err = os.WriteFile(filePath, updatedData, 0600)
+	err = auth.SaveSession(creds)
 
 	if err == nil {
 		fmt.Println(" Local session updated to Admin. Please press Enter to refresh the menu.")
@@ -129,18 +119,12 @@ func RunInspectUser(targetEmail string) {
 		log.Fatalf("Erro ao criar pedido: %v", err)
 	}
 
-	sessionFile, err := os.ReadFile("credentials/session.json")
-	if err != nil {
-		fmt.Println("Error: Session not found")
+	token := auth.GetSessionToken()
+	if token == "" {
+		fmt.Println("Error: Session not found.")
 		return
 	}
-
-	var sessionData struct {
-		Token string `json:"token"`
-	}
-	json.Unmarshal(sessionFile, &sessionData)
-
-	req.Header.Set("Authorization", "Bearer "+sessionData.Token)
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
@@ -209,18 +193,12 @@ func RunListUsers() {
 		log.Fatalf("Erro ao criar pedido: %v", err)
 	}
 
-	sessionFile, err := os.ReadFile("credentials/session.json")
-	if err != nil {
+	token := auth.GetSessionToken()
+	if token == "" {
 		fmt.Println("Error: Session not found.")
 		return
 	}
-
-	var sessionData struct {
-		Token string `json:"token"`
-	}
-	json.Unmarshal(sessionFile, &sessionData)
-
-	req.Header.Set("Authorization", "Bearer "+sessionData.Token)
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)

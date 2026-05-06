@@ -12,22 +12,13 @@ import (
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
 	"omazon-vault-services/cli/pkg/handlers"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
 func getRoleFromSession() string {
-	filePath := filepath.Join("credentials", "session.json")
-
-	data, err := os.ReadFile(filePath)
+	creds, err := auth.LoadLocalCredentials()
 	if err != nil {
-		return "user"
-	}
-
-	var creds auth.Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
 		return "user"
 	}
 
@@ -46,11 +37,7 @@ func getRoleFromSession() string {
 		if err := json.NewDecoder(resp.Body).Decode(&res); err == nil {
 			if res.Role != "" && res.Role != creds.Role {
 				creds.Role = res.Role
-
-				updatedData, err := json.MarshalIndent(creds, "", "  ")
-				if err == nil {
-					_ = os.WriteFile(filePath, updatedData, 0600)
-				}
+				_ = auth.SaveSession(creds)
 			}
 			return res.Role
 		}
@@ -229,10 +216,7 @@ func HandleFirstTimeRegistration(token, role string) {
 		Salt:             base64.StdEncoding.EncodeToString(salt),
 	}
 
-	credDir := "credentials"
-	_ = os.MkdirAll(credDir, 0700)
-	data, _ := json.MarshalIndent(creds, "", "  ")
-	_ = os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
+	_ = auth.SaveSession(creds)
 }
 
 func Login() {
@@ -248,19 +232,6 @@ func Login() {
 		Addr:              ":9999",
 		ReadHeaderTimeout: 3 * time.Second,
 	}
-
-	/* 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		token := r.URL.Query().Get("token")
-		isNewStr := r.URL.Query().Get("is_new")
-
-		if token != "" {
-			fmt.Fprintf(w, "Login successful! You can close this tab and return to your terminal.")
-			authChan <- AuthResult{Token: token, IsNew: (isNewStr == "true")}
-		} else {
-			fmt.Fprintf(w, "Error: Token not received.")
-			authChan <- AuthResult{Token: "", IsNew: false}
-		}
-	}) */
 
 	// Start the HTTP server in a separate goroutine to handle the callback from the browser.
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -319,7 +290,7 @@ func Login() {
 			api.SyncKeysFromServer(result.Token, result.Role)
 		}
 
-		fmt.Println(" Session saved locally at: credentials/session.json")
+		fmt.Println(" Session securely saved to OS Keyring!")
 	} else {
 		fmt.Println("\n Login failed. No token received.")
 	}

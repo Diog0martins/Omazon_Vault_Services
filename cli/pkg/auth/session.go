@@ -49,16 +49,6 @@ func SaveSession(creds Credentials) error {
 	return saveToKeyring(creds)
 }
 
-func SaveTokenLocally(token, role string) error {
-	creds, err := loadFromKeyring()
-	if err != nil {
-		creds = Credentials{}
-	}
-	creds.Token = token
-	creds.Role = role
-	return saveToKeyring(creds)
-}
-
 func GetSessionToken() string {
 	creds, err := loadFromKeyring()
 	if err != nil {
@@ -142,13 +132,4 @@ func HandleSessionExpiration(statusCode int) bool {
 		return true
 	}
 	return false
-}
-
-func SaveLocalCredentials(filename, email, pubKey, encPrivKey, salt string) error {
-	creds := Credentials{
-		PublicKey:        pubKey,
-		EncryptedPrivKey: encPrivKey,
-		Salt:             salt,
-	}
-	return saveToKeyring(creds)
 }

@@ -17,7 +17,7 @@ type SetupAdminRequest struct {
 func SetupAdminHandler(c *gin.Context) {
 
 	if BootstrapToken == "" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "O sistema já foi inicializado. Registo bloqueado."})
+		c.JSON(http.StatusForbidden, gin.H{"error": "The system has already been initialized."})
 		return
 	}
 
@@ -32,6 +32,12 @@ func SetupAdminHandler(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+
+	_, errFind := database.GetUserIDByEmail(ctx, req.Email)
+	if errFind != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found."})
+		return
+	}
 
 	err := database.CreateFirstAdmin(ctx, req.Email)
 

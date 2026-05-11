@@ -17,7 +17,7 @@ type SetupAdminRequest struct {
 func SetupAdminHandler(c *gin.Context) {
 
 	if BootstrapToken == "" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "O sistema já foi inicializado. Registo bloqueado."})
+		c.JSON(http.StatusForbidden, gin.H{"error": "The system has already been initialized."})
 		return
 	}
 
@@ -32,6 +32,12 @@ func SetupAdminHandler(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+
+	_, errFind := database.GetUserIDByEmail(ctx, req.Email)
+	if errFind != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found."})
+		return
+	}
 
 	err := database.CreateFirstAdmin(ctx, req.Email)
 
@@ -129,17 +135,21 @@ func AdminDeleteFile(c *gin.Context) {
 		return
 	}
 
-	chunks, err := database.GetFileChunks(c.Request.Context(), fileID)
+	affectedIDs, err := database.GetAffectedFilesForDelete(ctx, fileID)
 	if err != nil {
-		log.Printf("Error fetching chunks for deletion: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch file components"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to calculate deletion scope"})
 		return
 	}
 
-	for _, chunk := range chunks {
-		err := storage.DeleteObject(string(chunk.MinioKey))
-		if err != nil {
-			log.Printf("Warning: Failed to delete chunk %s from MinIO: %v", chunk.MinioKey, err)
+	for _, targetID := range affectedIDs {
+		chunks, err := database.GetFileChunks(ctx, targetID)
+		if err == nil {
+			for _, chunk := range chunks {
+				err := storage.DeleteObject(string(chunk.MinioKey))
+				if err != nil {
+					log.Printf("Warning: Failed to delete chunk %s from MinIO: %v", chunk.MinioKey, err)
+				}
+			}
 		}
 	}
 

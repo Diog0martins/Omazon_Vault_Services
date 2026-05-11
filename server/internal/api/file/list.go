@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"omazon-vault-services/server/internal/database"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -24,54 +25,41 @@ type FileInfo struct {
 }
 
 func ListFiles(c *gin.Context) {
-	log.Println("Listing Files")
+	log.Println("Listing Files...")
 
 	userEmail, exists := c.Get("userEmail")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Access denied: unauthenticated user"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Access denied"})
 		return
 	}
 
-	requester_id, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+	ownerID, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
 		return
 	}
-	ownedFiles, err := database.GetAllUserFiles(c.Request.Context(), requester_id)
-	if err != nil {
-		log.Printf("Error fetching owned files: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Database error"})
-		return
+
+	limitStr := c.DefaultQuery("limit", "50")
+	offsetStr := c.DefaultQuery("offset", "0")
+
+	limit, err := strconv.Atoi(limitStr)
+	if err != nil || limit <= 0 || limit > 500 {
+		limit = 50
 	}
 
-	sharedFiles, err := database.GetAllSharedWithMe(c.Request.Context(), requester_id)
-	if err != nil {
-		log.Printf("Error fetching shared files: %v", err)
-
+	offset, err := strconv.Atoi(offsetStr)
+	if err != nil || offset < 0 {
+		offset = 0
 	}
 
-	/*filesMetadata, err := database.GetAllUserFiles(c.Request.Context(), requester_id)
+	dbFiles, err := database.GetAllUserFiles(c.Request.Context(), ownerID, limit, offset)
 	if err != nil {
-		log.Printf("Error in database: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed fetching from Postgres"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed fetching files"})
 		return
-	}*/
+	}
 
 	response := make(map[string]FileInfo)
-	for _, dbFile := range ownedFiles {
-		response[dbFile.ID] = FileInfo{
-			ID:                dbFile.ID,
-			ParentID:          dbFile.ParentID,
-			Version:           dbFile.Version,
-			FileKey:           dbFile.EncryptedFileKey,
-			Metadata_nonce:    dbFile.Metadata_nonce,
-			File_key_nonce:    dbFile.File_key_nonce,
-			EncryptedMetadata: dbFile.EncryptedMetadata,
-			CreatedAt:         dbFile.CreatedAt.Format(time.RFC3339),
-		}
-	}
-
-	for _, dbFile := range sharedFiles {
+	for _, dbFile := range dbFiles {
 		response[dbFile.ID] = FileInfo{
 			ID:                dbFile.ID,
 			ParentID:          dbFile.ParentID,

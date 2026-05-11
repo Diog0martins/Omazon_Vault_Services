@@ -111,7 +111,9 @@ Once logged in, you will have access to the Interactive Menu:
 ```
 
 ### 4\. Setup Admin (Optional)
+
 To configure the first administrative account, ensure the server is running with a valid Bootstrap Token and run the following command in a new terminal:
+
 ```bash
 go run cli/main.go setup-admin
 ```
@@ -124,4 +126,4 @@ This will prompt you for the Bootstrap Token and target email to grant Admin pri
 
 - **Zero-Knowledge Architecture**: Your Vault Password is never sent to the server. Cryptographic keys are generated and used exclusively in your machine's RAM.
 
-- **Session Management**: Your session token is stored locally in the `credentials/session.json` file. Ensure this directory is kept secure and ignored in your `.gitignore`.
+- **Session Management**: Your session token and cryptographic keys are securely stored using your native OS Keyring (Windows Credential Manager, macOS Keychain, or Linux Secret Service). This ensures no sensitive data is ever written to disk in plaintext, providing enterprise-grade endpoint security.

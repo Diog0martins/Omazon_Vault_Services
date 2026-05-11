@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"omazon-vault-services/cli/pkg/auth"
 	"os"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -82,26 +81,17 @@ func sendToAPI(data SetupAdminRequest) {
 }
 
 func updateLocalToAdmin() {
-	filePath := filepath.Join("credentials", "session.json")
-
-	data, err := os.ReadFile(filePath)
+	creds, err := auth.LoadLocalCredentials()
 	if err != nil {
-		return
-	}
-
-	var creds auth.Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println(" Error updating local session file.")
+		fmt.Println(" Error updating local session.")
 		return
 	}
 
 	creds.Role = "admin"
-
-	updatedData, _ := json.MarshalIndent(creds, "", "  ")
-	err = os.WriteFile(filePath, updatedData, 0600)
+	err = auth.SaveSession(creds)
 
 	if err == nil {
-		fmt.Println(" [+] Local session updated to Admin. Please press Enter to refresh the menu.")
+		fmt.Println(" Local session updated to Admin. Please press Enter to refresh the menu.")
 	}
 }
 
@@ -129,18 +119,12 @@ func RunInspectUser(targetEmail string) {
 		log.Fatalf("Erro ao criar pedido: %v", err)
 	}
 
-	sessionFile, err := os.ReadFile("credentials/session.json")
-	if err != nil {
-		fmt.Println("Error: Session not found")
+	token := auth.GetSessionToken()
+	if token == "" {
+		fmt.Println("Error: Session not found.")
 		return
 	}
-
-	var sessionData struct {
-		Token string `json:"token"`
-	}
-	json.Unmarshal(sessionFile, &sessionData)
-
-	req.Header.Set("Authorization", "Bearer "+sessionData.Token)
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
@@ -209,18 +193,12 @@ func RunListUsers() {
 		log.Fatalf("Erro ao criar pedido: %v", err)
 	}
 
-	sessionFile, err := os.ReadFile("credentials/session.json")
-	if err != nil {
+	token := auth.GetSessionToken()
+	if token == "" {
 		fmt.Println("Error: Session not found.")
 		return
 	}
-
-	var sessionData struct {
-		Token string `json:"token"`
-	}
-	json.Unmarshal(sessionFile, &sessionData)
-
-	req.Header.Set("Authorization", "Bearer "+sessionData.Token)
+	req.Header.Set("Authorization", "Bearer "+token)
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
@@ -300,9 +278,8 @@ func RunAdminDeleteFile(targetEmail string, fileID string) {
 }
 
 func RunAdminDeleteUser(targetEmail string) {
-	fmt.Printf("\n ELIMINAÇÃO TOTAL DE UTILIZADOR \n")
-	fmt.Printf("Alvo: %s\n", targetEmail)
-	fmt.Printf("Aviso: Isto vai apagar o perfil e TODOS os ficheiros deste utilizador no MinIO e PostgreSQL.\n")
+	fmt.Printf("\n Deleting User ...\n")
+	fmt.Printf("Target: %s\n", targetEmail)
 
 	reader := bufio.NewReader(os.Stdin)
 	fmt.Print("\nJustification: ")
@@ -310,7 +287,7 @@ func RunAdminDeleteUser(targetEmail string) {
 	reason = strings.TrimSpace(reason)
 
 	if reason == "" {
-		fmt.Println("Erro: Justificação é obrigatória.")
+		fmt.Println("Error: Justification is mandatory.")
 		return
 	}
 
@@ -329,7 +306,7 @@ func RunAdminDeleteUser(targetEmail string) {
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Fatalf("Erro de ligação: %v", err)
+		log.Fatalf("Conection Error: %v", err)
 	}
 	defer resp.Body.Close()
 

@@ -30,17 +30,21 @@ func DeleteFile(c *gin.Context) {
 		return
 	}
 
-	chunks, err := database.GetFileChunks(c.Request.Context(), fileID)
+	affectedIDs, err := database.GetAffectedFilesForDelete(c.Request.Context(), fileID)
 	if err != nil {
-		log.Printf("Error fetching chunks for deletion: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch file components"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify versions"})
 		return
 	}
 
-	for _, chunk := range chunks {
-		err := storage.DeleteObject(string(chunk.MinioKey))
-		if err != nil {
-			log.Printf("Warning: Failed to delete chunk %s from MinIO: %v", chunk.MinioKey, err)
+	for _, targetID := range affectedIDs {
+		chunks, err := database.GetFileChunks(c.Request.Context(), targetID)
+		if err == nil {
+			for _, chunk := range chunks {
+				err := storage.DeleteObject(string(chunk.MinioKey))
+				if err != nil {
+					log.Printf("Warning: Failed to delete chunk %s from MinIO: %v", chunk.MinioKey, err)
+				}
+			}
 		}
 	}
 

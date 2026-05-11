@@ -9,24 +9,14 @@ import (
 	"log"
 	"net/http"
 	"omazon-vault-services/cli/pkg/auth"
-	"os"
-	"path/filepath"
 )
 
 // PingAPI sends a test request to the protected /api/ping endpoint
 // using the locally stored session token.
 func PingAPI() {
-	filePath := filepath.Join("credentials", "session.json")
-	// #nosec G304
-	data, err := os.ReadFile(filePath)
+	creds, err := auth.LoadLocalCredentials()
 	if err != nil {
-		fmt.Println("ERROR: No active session found.")
-		return
-	}
-
-	var creds auth.Credentials
-	if err := json.Unmarshal(data, &creds); err != nil {
-		fmt.Println("ERROR: Failed to read credentials.")
+		fmt.Println("ERROR: No active session found or failed to read credentials.")
 		return
 	}
 
@@ -168,8 +158,5 @@ func SyncKeysFromServer(token, role string) {
 		Salt:             keys.Salt,
 	}
 
-	credDir := "credentials"
-	_ = os.MkdirAll(credDir, 0700)
-	data, _ := json.MarshalIndent(creds, "", "  ")
-	_ = os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
+	_ = auth.SaveSession(creds)
 }

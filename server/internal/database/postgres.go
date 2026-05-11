@@ -204,14 +204,17 @@ func GetFileByID(ctx context.Context, fileID string, ownerID string) (FilePostgr
 	return f, nil
 }
 
-func GetAllUserFiles(ctx context.Context, ownerID string) ([]FilePostgres, error) {
+// GetAllUserFiles retrieves a paginated list of user files, ordered by newest first.
+func GetAllUserFiles(ctx context.Context, ownerID string, limit int, offset int) ([]FilePostgres, error) {
 	query := `
 		SELECT id, owner_id, parent_id, version, encrypted_metadata, encrypted_file_key, nonce_metadata, nonce_file_key, created_at 
 		FROM files 
-		WHERE owner_id = $1;
+		WHERE owner_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2 OFFSET $3;
 	`
 
-	rows, err := DBConn.QueryContext(ctx, query, ownerID)
+	rows, err := DBConn.QueryContext(ctx, query, ownerID, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -223,14 +226,9 @@ func GetAllUserFiles(ctx context.Context, ownerID string) ([]FilePostgres, error
 		var f FilePostgres
 
 		err := rows.Scan(
-			&f.ID,
-			&f.OwnerID,
-			&f.ParentID,
-			&f.Version,
-			&f.EncryptedMetadata,
-			&f.EncryptedFileKey,
-			&f.Metadata_nonce,
-			&f.File_key_nonce,
+			&f.ID, &f.OwnerID, &f.ParentID, &f.Version,
+			&f.EncryptedMetadata, &f.EncryptedFileKey,
+			&f.Metadata_nonce, &f.File_key_nonce,
 			&f.CreatedAt,
 		)
 
@@ -723,4 +721,25 @@ func GetFileVersions(ctx context.Context, fileID string, ownerID string) ([]File
 		files = append(files, f)
 	}
 	return files, nil
+}
+
+// GetAffectedFilesForDelete retrieves the target file and any children that would be deleted by CASCADE
+func GetAffectedFilesForDelete(ctx context.Context, fileID string) ([]string, error) {
+	query := `SELECT id FROM files WHERE id = $1 OR parent_id = $1`
+
+	rows, err := DBConn.QueryContext(ctx, query, fileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var affectedIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		affectedIDs = append(affectedIDs, id)
+	}
+	return affectedIDs, nil
 }

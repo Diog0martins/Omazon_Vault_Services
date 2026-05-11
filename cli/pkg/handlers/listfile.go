@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"omazon-vault-services/cli/pkg/auth"
+	"os"
+	"strings"
 )
 
 type FileInfo struct {
@@ -27,56 +30,87 @@ func ListFiles() {
 		return
 	}
 
-	req, _ := http.NewRequest("GET", "http://localhost:8080/api/files", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	limit := 50
+	offset := 0
+	pageNumber := 1
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		fmt.Println(" Error contacting the API.")
-		return
-	}
-	defer resp.Body.Close()
+	seenFamilies := make(map[string]bool)
+	reader := bufio.NewReader(os.Stdin)
 
-	if auth.HandleSessionExpiration(resp.StatusCode) {
-		return
-	}
+	fmt.Println("--------------------------------------------------------------------------------")
+	fmt.Printf("%-36s | %-4s | %-20s | %s\n", "FILE ID", "VER", "CREATED AT", "NAME")
+	fmt.Println("--------------------------------------------------------------------------------")
 
-	if resp.StatusCode != http.StatusOK {
-		fmt.Println(" Error: No files found or server error.")
-		return
-	}
+	for {
+		url := fmt.Sprintf("http://localhost:8080/api/files?limit=%d&offset=%d", limit, offset)
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
 
-	var allFiles map[string]FileInfo
-	if err := json.NewDecoder(resp.Body).Decode(&allFiles); err != nil || len(allFiles) == 0 {
-		fmt.Println(" Your Vault is empty.")
-		return
-	}
+		client := &http.Client{}
+		resp, err := client.Do(req)
 
-	heads := make(map[string]FileInfo)
-	for id, f := range allFiles {
-		familyID := id
-		if f.ParentID != nil && *f.ParentID != "" {
-			familyID = *f.ParentID
+		if err != nil {
+			fmt.Println(" Error contacting the API.")
+			return
 		}
 
-		existing, found := heads[familyID]
-		if !found || f.Version > existing.Version {
-			heads[familyID] = f
-		}
-	}
-
-	fmt.Println("\n YOUR FILES (Encrypted Metadata):")
-	fmt.Println("---------------------------------------------------------------------------------")
-
-	for id, f := range heads {
-		date := f.CreatedAt
-		if date == "" {
-			date = "Unknown Date"
+		if auth.HandleSessionExpiration(resp.StatusCode) {
+			resp.Body.Close()
+			return
 		}
 
-		fmt.Printf(" ID: %s | Version: %d | Date: %s \n", id, f.Version, date)
+		if resp.StatusCode != http.StatusOK {
+			fmt.Println(" Error: Server error while fetching files.")
+			resp.Body.Close()
+			return
+		}
+
+		var pageFiles map[string]FileInfo
+		err = json.NewDecoder(resp.Body).Decode(&pageFiles)
+		resp.Body.Close()
+
+		if err != nil || len(pageFiles) == 0 {
+			if offset == 0 {
+				fmt.Println(" Your Vault is empty.")
+			}
+			break
+		}
+
+		for id, f := range pageFiles {
+			familyID := id
+			if f.ParentID != nil && *f.ParentID != "" {
+				familyID = *f.ParentID
+			}
+
+			if !seenFamilies[familyID] {
+				seenFamilies[familyID] = true
+
+				date := f.CreatedAt
+				if date == "" {
+					date = "Unknown"
+				}
+
+				fmt.Printf("%-36s | %-4d | %-20s | [ENCRYPTED]\n", f.ID, f.Version, date)
+			}
+		}
+
+		if len(pageFiles) < limit {
+			break
+		}
+
+		fmt.Printf("\n--- Page %d loaded. Press [Enter] to load more or type 'q' to quit ---\n", pageNumber)
+		fmt.Print("> ")
+		input, _ := reader.ReadString('\n')
+		input = strings.TrimSpace(strings.ToLower(input))
+
+		if input == "q" || input == "quit" {
+			break
+		}
+
+		offset += limit
+		pageNumber++
 	}
 
-	fmt.Println("---------------------------------------------------------------------------------")
+	fmt.Println("--------------------------------------------------------------------------------")
+	fmt.Printf(" Found %d unique files in total.\n", len(seenFamilies))
 }

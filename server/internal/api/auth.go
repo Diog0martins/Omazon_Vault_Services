@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"log"
 	"net/http"
+	"strings"
 
 	"omazon-vault-services/server/internal/database"
 
@@ -49,8 +50,15 @@ func InitOIDC(clientID, clientSecret, redirectURL string) error {
 // HandleLogin starts the login flow by generating a random state value
 // and redirecting the user to Google's authentication page.
 func HandleLogin(c *gin.Context) {
-	b := make([]byte, 16)
+	cliPort := c.Query("cli_port")
+	cliState := c.Query("cli_state")
 
+	if cliPort == "" || cliState == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing CLI parameters for secure callback"})
+		return
+	}
+
+	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate state"})
 		return
@@ -58,8 +66,8 @@ func HandleLogin(c *gin.Context) {
 
 	state := base64.URLEncoding.EncodeToString(b)
 
-	// Store the state temporarily in a cookie
 	c.SetCookie("oauth_state", state, 300, "/", "localhost", false, true)
+	c.SetCookie("cli_info", cliPort+"|"+cliState, 300, "/", "localhost", false, true)
 
 	url := oauth2Config.AuthCodeURL(state)
 	c.Redirect(http.StatusTemporaryRedirect, url)
@@ -136,20 +144,31 @@ func HandleCallback(c *gin.Context) {
 			userRole = roleFromDB
 		}
 	}
-	//cliRedirectURL := "http://localhost:9999/?token=" + rawIDToken + "&is_new=" + isNewStr
-	//c.Redirect(http.StatusTemporaryRedirect, cliRedirectURL)
 
-	// Instead of redirecting, we send an HTML form that auto-submits the token to the CLI's local server.
+	cliInfo, err := c.Cookie("cli_info")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing CLI context in cookies"})
+		return
+	}
+
+	parts := strings.Split(cliInfo, "|")
+	if len(parts) != 2 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Corrupted CLI context"})
+		return
+	}
+	cliPort, cliState := parts[0], parts[1]
+
 	htmlForm := `
 	<!DOCTYPE html>
 	<html>
 	<head><title>Authenticating...</title></head>
 	<body onload="document.forms[0].submit()">
-		<p>Authentication successful! Sending credentials to terminal...</p>
-		<form method="POST" action="http://localhost:9999/">
+		<p>Authentication successful! Sending credentials securely to terminal...</p>
+		<form method="POST" action="http://127.0.0.1:` + cliPort + `/">
 			<input type="hidden" name="token" value="` + rawIDToken + `">
 			<input type="hidden" name="is_new" value="` + isNewStr + `">
 			<input type="hidden" name="role" value="` + userRole + `">
+			<input type="hidden" name="state" value="` + cliState + `">
 		</form>
 	</body>
 	</html>`

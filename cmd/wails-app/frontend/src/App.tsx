@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { Toaster, toast } from "sonner"
-import { App as WailsApp } from "@/wails-bindings"
+import { App as WailsApp, onEvent } from "@/wails-bindings"
 import type { SessionStatus } from "@/wails-bindings"
 import { LoginScreen } from "@/screens/LoginScreen"
 import { Dashboard } from "@/screens/Dashboard"
@@ -47,6 +47,20 @@ export function App() {
       cancelled = true
     }
   }, [refreshSession])
+
+  useEffect(() => {
+    const off = onEvent("vault:session-expired", () => {
+      // Alert the user
+      toast.error("Session Expired", { 
+        description: "Your security token has expired. Please log in again to continue." 
+      })
+      // Lock the vault and trigger the LoginScreen render
+      setSession({ authenticated: false, unlocked: false })
+    })
+
+    // Clean up the listener if the component unmounts
+    return off
+  }, [])
 
   const handleLogout = useCallback(async () => {
     try {

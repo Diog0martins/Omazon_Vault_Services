@@ -18,8 +18,12 @@ export function GetSessionStatus() {
   return window['go']['main']['App']['GetSessionStatus']();
 }
 
-export function ListFiles() {
-  return window['go']['main']['App']['ListFiles']();
+export function ListFileVersions(arg1) {
+  return window['go']['main']['App']['ListFileVersions'](arg1);
+}
+
+export function ListFiles(arg1, arg2) {
+  return window['go']['main']['App']['ListFiles'](arg1, arg2);
 }
 
 export function ListSharedWithMe() {

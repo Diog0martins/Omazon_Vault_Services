@@ -9,19 +9,11 @@ import (
 	"log"
 	"net"
 	"net/http"
-<<<<<<< HEAD
-=======
 	"net/url"
->>>>>>> 0bbdb05192330cec274e09ebe5851c8df4d013e9
 	"omazon-vault-services/cli/pkg/api"
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
 	"omazon-vault-services/cli/pkg/handlers"
-<<<<<<< HEAD
-	"os"
-	"path/filepath"
-=======
->>>>>>> 0bbdb05192330cec274e09ebe5851c8df4d013e9
 	"strings"
 	"time"
 )

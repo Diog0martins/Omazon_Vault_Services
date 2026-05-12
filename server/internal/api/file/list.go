@@ -115,3 +115,41 @@ func ListFileVersions(c *gin.Context) {
 
 	c.JSON(http.StatusOK, response)
 }
+
+func ListSharedFiles(c *gin.Context) {
+	log.Println("Listing shared files...")
+
+	userEmail, exists := c.Get("userEmail")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Access denied"})
+		return
+	}
+
+	requesterID, err := database.GetUserIDByEmail(c.Request.Context(), userEmail.(string))
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not found"})
+		return
+	}
+
+	dbFiles, err := database.GetSharedFilesForUser(c.Request.Context(), requesterID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed fetching shared files"})
+		return
+	}
+
+	response := make(map[string]FileInfo)
+	for _, dbFile := range dbFiles {
+		response[dbFile.ID] = FileInfo{
+			ID:                dbFile.ID,
+			Version:           dbFile.Version,
+			EncryptedMetadata: dbFile.EncryptedMetadata,
+			Metadata_nonce:    dbFile.Metadata_nonce,
+			// Return the DEK re-encrypted for this user from file_permission
+			FileKey:        dbFile.SharedEncryptedFileKey,
+			File_key_nonce: dbFile.SharedFileKeyNonce,
+			CreatedAt:      dbFile.CreatedAt.Format(time.RFC3339),
+		}
+	}
+
+	c.JSON(http.StatusOK, response)
+}

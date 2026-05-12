@@ -6,13 +6,15 @@
 import type { WailsAppAPI, ProgressEvent } from "./types"
 import { mockApp, mockEvents } from "@/mocks/wails"
 
+
+const wailsListeners = new Map<string, Map<any, (...args: unknown[]) => void>>();
+
 declare global {
   interface Window {
     // Injected by Wails at runtime. `runtime` provides EventsOn/Off.
     runtime?: {
       EventsOn: (name: string, cb: (...args: unknown[]) => void) => void
-      EventsOff: (name: string) => void
-    }
+      EventsOff: (name: string, ...callbacks: Array<(...args: unknown[]) => void>) => void    }
     go?: {
       main?: {
         App?: WailsAppAPI
@@ -32,7 +34,6 @@ function isWailsRuntime(): boolean {
 export const App: WailsAppAPI = new Proxy({} as WailsAppAPI, {
   get(_target, prop: string) {
     if (isWailsRuntime()) {
-      // IPC — every method call below is a Wails IPC boundary.
       return (window.go!.main!.App as unknown as Record<string, unknown>)[prop]
     }
     return (mockApp as unknown as Record<string, unknown>)[prop]
@@ -47,12 +48,34 @@ export function onEvent(
   name: "vault:progress",
   handler: (e: ProgressEvent) => void
 ): () => void
+export function onEvent(
+  name: "vault:session-expired",
+  handler: () => void
+): () => void;
 export function onEvent(name: string, handler: (payload: any) => void): () => void {
   if (isWailsRuntime()) {
-    window.runtime!.EventsOn(name, (payload: unknown) => handler(payload))
-    return () => window.runtime!.EventsOff(name)
+     const wrapper = (payload: unknown) => handler(payload)
+
+    // Store the wrapper keyed by the original handler reference.
+    if (!wailsListeners.has(name)) {
+      wailsListeners.set(name, new Map())
+    }
+    wailsListeners.get(name)!.set(handler, wrapper)
+
+    window.runtime!.EventsOn(name, wrapper)
+
+    // Return a cleanup function that removes only this wrapper.
+    return () => {
+      const handlerMap = wailsListeners.get(name)
+      if (!handlerMap) return
+      const wrapper = handlerMap.get(handler)
+      if (!wrapper) return
+      // Pass the specific callback to EventsOff to remove only this one.
+      window.runtime!.EventsOff(name, wrapper)
+      handlerMap.delete(handler)
+    }
   }
   return mockEvents.on(name, handler)
 }
 
-export type { WailsAppAPI, VaultFile, SessionStatus, ProgressEvent, PublicLink } from "./types"
+export type { WailsAppAPI, VaultFile, FileVersion, SessionStatus, ProgressEvent, PublicLink } from "./types"

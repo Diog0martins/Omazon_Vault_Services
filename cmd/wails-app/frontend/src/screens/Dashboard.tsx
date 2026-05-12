@@ -38,11 +38,11 @@ export function Dashboard({ session, onSessionChange, onLogout }: Props) {
     try {
       // IPC: Go fetches metadata from the API and decrypts it in RAM.
       const [mine, shared] = await Promise.all([
-        WailsApp.ListFiles(),
+        WailsApp.ListFiles(0,50),
         WailsApp.ListSharedWithMe(),
       ])
-      setMyFiles(mine)
-      setSharedFiles(shared)
+      setMyFiles(mine || [])
+      setSharedFiles(shared || [])
     } catch (err) {
       toast.error("Failed to load files", {
         description: err instanceof Error ? err.message : String(err),

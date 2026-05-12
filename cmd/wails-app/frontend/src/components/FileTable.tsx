@@ -39,7 +39,7 @@ export function FileTable({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card/40">
+    <div className="rounded-xl border border-border bg-card/40">
       <table className="w-full text-sm">
         <thead className="border-b border-border bg-background/50 text-left text-xs uppercase tracking-wider text-muted-foreground">
           <tr>

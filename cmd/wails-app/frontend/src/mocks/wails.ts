@@ -2,11 +2,8 @@
 // MOCK Wails IPC — used only for the browser preview. Replaced at runtime by
 // the real `window.go.main.App` bindings inside the Wails desktop shell.
 //
-// This mock intentionally keeps a tiny in-memory "vault" so the UI feels
-// interactive during design review. No crypto, no network — in the real app
-// ALL of this lives in Go.
 // -----------------------------------------------------------------------------
-import type { WailsAppAPI, VaultFile, SessionStatus, ProgressEvent, PublicLink } from "@/wails-bindings/types"
+import type { WailsAppAPI, VaultFile, FileVersion, SessionStatus, ProgressEvent, PublicLink } from "@/wails-bindings/types"
 
 type Listener = (payload: any) => void
 
@@ -36,6 +33,7 @@ const sampleFiles: VaultFile[] = [
     size: 2_418_176,
     createdAt: "2026-03-14T10:22:10Z",
     mimeType: "application/pdf",
+    version: 1,
   },
   {
     id: "9f3a1c7e-1a11-4d23-a1a0-7b3c9e2a0002",
@@ -43,6 +41,7 @@ const sampleFiles: VaultFile[] = [
     size: 1_024,
     createdAt: "2026-02-01T08:05:44Z",
     mimeType: "text/plain",
+    version: 1,
   },
   {
     id: "9f3a1c7e-1a11-4d23-a1a0-7b3c9e2a0003",
@@ -50,6 +49,7 @@ const sampleFiles: VaultFile[] = [
     size: 48_235_110,
     createdAt: "2026-01-19T19:41:00Z",
     mimeType: "application/zip",
+    version: 2,
   },
   {
     id: "9f3a1c7e-1a11-4d23-a1a0-7b3c9e2a0004",
@@ -57,6 +57,7 @@ const sampleFiles: VaultFile[] = [
     size: 512_000,
     createdAt: "2025-12-07T14:09:11Z",
     mimeType: "application/pdf",
+    version: 1,
   },
 ]
 
@@ -67,8 +68,22 @@ const sharedFiles: VaultFile[] = [
     size: 8_192,
     createdAt: "2026-04-02T11:10:00Z",
     shared: true,
+    version: 1,
     ownerEmail: "ceo@omazon.dev",
   },
+]
+
+const mockVersions: Record<string, FileVersion[]> = {
+  "9f3a1c7e-1a11-4d23-a1a0-7b3c9e2a0003": [
+    { id: "9f3a1c7e-1a11-4d23-a1a0-7b3c9e2a0003", version: 2, createdAt: "2026-01-19T19:41:00Z" },
+    { id: "9f3a1c7e-1a11-4d23-a1a0-aabbcc000003", version: 1, createdAt: "2025-11-05T09:00:00Z" },
+  ],
+}
+
+const mockAdminUsers = [
+  { id: "usr-001", email: "alice@omazon.dev", role: "admin", created_at: "2025-01-01T00:00:00Z" },
+  { id: "usr-002", email: "bob@omazon.dev", role: "user", created_at: "2025-03-15T00:00:00Z" },
+  { id: "usr-003", email: "carol@omazon.dev", role: "user", created_at: "2025-06-20T00:00:00Z" },
 ]
 
 let myFiles = [...sampleFiles]
@@ -105,13 +120,21 @@ async function simulateProgress(
 export const mockApp: WailsAppAPI = {
   async StartGoogleLogin() {
     await wait(800)
-    session = { ...session, authenticated: true, email: "alice@omazon.dev", name: "Alice Carter" }
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString() // 1 hour
+    session = {
+      ...session,
+      authenticated: true,
+      email: "alice@omazon.dev",
+      name: "Alice Carter",
+      role: "user", 
+      expiresAt,
+    }
   },
   
   async UnlockVaultFirstTime(vaultPassword: string) {
     await wait(1200)
-    if (!vaultPassword || vaultPassword.length < 4) {
-      throw new Error("Password too short")
+    if (!vaultPassword || vaultPassword.length < 12) {
+      throw new Error("Vault password must be at least 12 characters")
     }
     session = { ...session, authenticated: true, unlocked: true }
     return session
@@ -119,8 +142,8 @@ export const mockApp: WailsAppAPI = {
   
   async UnlockVault(vaultPassword: string) {
     await wait(900)
-    if (!vaultPassword || vaultPassword.length < 4) {
-      throw new Error("Vault password must be at least 4 characters")
+    if (!vaultPassword || vaultPassword.length < 12) {
+      throw new Error("Vault password must be at least 12 characters")
     }
     session = { ...session, authenticated: true, unlocked: true }
     return session
@@ -135,9 +158,11 @@ export const mockApp: WailsAppAPI = {
     session = { authenticated: false, unlocked: false }
   },
 
-  async ListFiles() {
+  async ListFiles(offset: number, limit: number) {
     await wait(300)
-    return [...myFiles]
+    const start = offset ?? 0
+    const end = start + (limit ?? 50)
+    return myFiles.slice(start, end)
   },
 
   async ListSharedWithMe() {
@@ -154,6 +179,7 @@ export const mockApp: WailsAppAPI = {
       size: Math.floor(Math.random() * 5_000_000) + 100_000,
       createdAt: new Date().toISOString(),
       mimeType: "application/octet-stream",
+      version: 1,
     }
     void simulateProgress(fake.name, fake.id, ["encrypting", "uploading"])
     await wait(2000)
@@ -174,6 +200,11 @@ export const mockApp: WailsAppAPI = {
     myFiles = myFiles.filter((x) => x.id !== fileId)
   },
 
+  async ListFileVersions(fileId: string) {
+    await wait(300)
+    return mockVersions[fileId] ?? []
+  },
+
   async ShareWithUser(_fileId: string, recipientEmail: string) {
     await wait(700)
     if (!recipientEmail.includes("@")) throw new Error("Invalid recipient email")
@@ -183,8 +214,7 @@ export const mockApp: WailsAppAPI = {
     await wait(800)
     const token = crypto.randomUUID().replace(/-/g, "")
     return {
-      url: `https://vault.omazon.dev/p/${fileId.slice(0, 8)}/${token}`,
-      expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+      url: `omazon://public/${fileId.slice(0, 8)}#${token}`,
     }
   },
 }

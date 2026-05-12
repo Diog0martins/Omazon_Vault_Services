@@ -10,7 +10,9 @@ export function DownloadFile(arg1:string):Promise<string>;
 
 export function GetSessionStatus():Promise<main.SessionStatus>;
 
-export function ListFiles():Promise<Array<main.VaultFile>>;
+export function ListFileVersions(arg1:string):Promise<Array<main.FileVersion>>;
+
+export function ListFiles(arg1:number,arg2:number):Promise<Array<main.VaultFile>>;
 
 export function ListSharedWithMe():Promise<Array<main.VaultFile>>;
 

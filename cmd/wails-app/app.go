@@ -3,23 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	cryptoRand "crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
-	mathRand "math/rand"
+	"net"
 	"net/http"
-	"os"
-	"path/filepath"
-	"time"
-
+	"net/url"
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
+	"os"
+	"strings"
+	"time"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 const apiBase = "http://localhost:8080"
@@ -30,6 +30,8 @@ type App struct {
 	ctx       context.Context
 	masterKey []byte
 	privKey   [32]byte // X25519 private key, in-memory only
+	email     string   // parsed from JWT claims, display only
+	role      string
 }
 
 func NewApp() *App { return &App{} }
@@ -58,6 +60,7 @@ type SessionStatus struct {
 	Email         string `json:"email,omitempty"`
 	Name          string `json:"name,omitempty"`
 	ExpiresAt     string `json:"expiresAt,omitempty"`
+	Role          string `json:"role,omitempty"`
 }
 
 type VaultFile struct {
@@ -68,6 +71,13 @@ type VaultFile struct {
 	MimeType   string `json:"mimeType,omitempty"`
 	Shared     bool   `json:"shared,omitempty"`
 	OwnerEmail string `json:"ownerEmail,omitempty"`
+	Version    int    `json:"version,omitempty"`
+}
+
+type FileVersion struct {
+	ID        string `json:"id"`
+	Version   int    `json:"version"`
+	CreatedAt string `json:"createdAt"`
 }
 
 type PublicLink struct {
@@ -83,63 +93,102 @@ type PublicLink struct {
 // for the callback on localhost:9999 — same logic as cli/pkg/ui/menu.go::Login().
 // The frontend calls this, then polls GetSessionStatus() until authenticated.
 func (a *App) StartGoogleLogin() error {
+	// Generate CSRF state
+	stateBytes := make([]byte, 16)
+
+	if _, err := cryptoRand.Read(stateBytes); err != nil {
+		return fmt.Errorf("failed to generate CSRF state: %w", err)
+	}
+	cliState := base64.URLEncoding.EncodeToString(stateBytes)
+
 	type AuthResult struct {
 		Token string
 		IsNew bool
+		Role  string
 	}
 	authChan := make(chan AuthResult, 1)
 
-	srv := &http.Server{
-		Addr:              ":9999",
-		ReadHeaderTimeout: 3 * time.Second,
+	// Dynamic port — same approach as the CLI
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("failed to bind callback port: %w", err)
 	}
+	dynamicPort := listener.Addr().(*net.TCPAddr).Port
 
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			fmt.Fprintf(w, "Invalid request method.")
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			authChan <- AuthResult{}
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Bad request", http.StatusBadRequest)
 			authChan <- AuthResult{}
 			return
 		}
+
+		// CSRF validation — matches CLI behaviour
+		receivedState := r.FormValue("state")
+		if receivedState != cliState {
+			http.Error(w, "SECURITY ALERT: State mismatch. Possible CSRF attack blocked.", http.StatusForbidden)
+			authChan <- AuthResult{}
+			return
+		}
+
 		token := r.FormValue("token")
 		isNewStr := r.FormValue("is_new")
-		fmt.Fprintf(w, "Authentication successful! You can close this tab.")
-		authChan <- AuthResult{Token: token, IsNew: isNewStr == "true"}
+		role := r.FormValue("role")
+		if role == "" {
+			role = "user"
+		}
+
+		if token == "" {
+			http.Error(w, "No token received", http.StatusBadRequest)
+			authChan <- AuthResult{}
+			return
+		}
+
+		fmt.Fprintf(w, "Login successful! Return to the application.")
+		authChan <- AuthResult{Token: token, IsNew: isNewStr == "true", Role: role}
 	})
 	srv.Handler = mux
 
 	go func() {
-		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		if err := srv.Serve(listener); err != http.ErrServerClosed {
 			authChan <- AuthResult{}
 		}
 	}()
 
-	// Open system browser to the OIDC login endpoint
-	wailsruntime.BrowserOpenURL(a.ctx, apiBase+"/auth/login")
+	// Pass dynamic port AND state to the server
+	loginURL := fmt.Sprintf("%s/auth/login?cli_port=%d&cli_state=%s",
+		apiBase, dynamicPort, url.QueryEscape(cliState))
+	wailsruntime.BrowserOpenURL(a.ctx, loginURL)
 
 	result := <-authChan
 	_ = srv.Shutdown(context.Background())
 
 	if result.Token == "" {
-		return fmt.Errorf("login failed: no token received")
+		return fmt.Errorf("login failed or blocked by security policy")
 	}
 
 	if result.IsNew {
-		// First-time: we need the vault password to generate keys.
-		// Emit an event so the frontend can prompt for it.
+		// Signal the frontend to prompt for vault password
 		wailsruntime.EventsEmit(a.ctx, "vault:first-time-setup", true)
-		// Save token so UnlockVault (first-time variant) can use it.
-		_ = auth.SaveTokenLocally(result.Token, "")
+		// Save token + role so UnlockVaultFirstTime can use them
+		_ = auth.SaveSession(auth.Credentials{
+			Token: result.Token,
+			IsNew: true,
+			Role:  result.Role,
+		})
 	} else {
-		// Existing user: sync keys from server then wait for vault unlock.
-		syncKeysFromServer(result.Token)
+		// Sync keys from server and save to OS keyring
+		if err := syncKeysFromServer(a, result.Token, result.Role); err != nil {
+			return fmt.Errorf("failed to sync keys: %w", err)
+		}
 	}
-
 	return nil
 }
 
@@ -156,77 +205,93 @@ func (a *App) UnlockVault(vaultPassword string) (SessionStatus, error) {
 		return SessionStatus{}, fmt.Errorf("corrupt local credentials")
 	}
 
-	a.masterKey = crypto.DeriveMasterKey(vaultPassword, saltBytes)
+	masterKey := crypto.DeriveMasterKey(vaultPassword, saltBytes)
 
 	encPrivBytes, err := base64.StdEncoding.DecodeString(creds.EncryptedPrivKey)
 	if err != nil {
 		return SessionStatus{}, fmt.Errorf("corrupt encrypted private key")
 	}
 
-	privKey, err := crypto.DecryptPrivateKey(encPrivBytes, a.masterKey)
+	privKey, err := crypto.DecryptPrivateKey(encPrivBytes, masterKey)
 	if err != nil {
-		// Zero the master key on failure to avoid leaking a partial unlock
-		for i := range a.masterKey {
-			a.masterKey[i] = 0
+		for i := range masterKey {
+			masterKey[i] = 0
 		}
-		a.masterKey = nil
 		return SessionStatus{}, fmt.Errorf("incorrect vault password")
 	}
 
+	a.masterKey = masterKey
 	a.privKey = privKey
+	a.role = creds.Role
+
+	// Parse email from JWT claims (Google OIDC JWTs are standard base64url JSON)
+	email := parseEmailFromJWT(creds.Token)
+
+	expiresAt := parseExpiryFromJWT(creds.Token)
 
 	return SessionStatus{
 		Authenticated: true,
 		Unlocked:      true,
-		Email:         creds.Token, // Token holds the JWT; parse email if needed
+		Email:         email,
+		ExpiresAt:     expiresAt,
+		Role:          a.role,
 	}, nil
 }
 
 // UnlockVaultFirstTime is called during first-time registration.
 // It generates keys, registers with the server, then unlocks.
 func (a *App) UnlockVaultFirstTime(vaultPassword string) (SessionStatus, error) {
+
+	if len(vaultPassword) < 12 {
+		return SessionStatus{}, fmt.Errorf("vault password must be at least 12 characters")
+	}
+
 	creds, err := auth.LoadLocalCredentials()
 	if err != nil {
 		return SessionStatus{}, fmt.Errorf("no token saved, please login again")
 	}
 
 	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return SessionStatus{}, err
+	if _, err := cryptoRand.Read(salt); err != nil {
+		return SessionStatus{}, fmt.Errorf("salt generation failed: %w", err)
 	}
 
 	masterKey := crypto.DeriveMasterKey(vaultPassword, salt)
 	priv, pub, err := crypto.GenerateX25519Keys()
 	if err != nil {
-		return SessionStatus{}, err
+		return SessionStatus{}, fmt.Errorf("key generation failed: %w", err)
 	}
 
 	encPriv, err := crypto.EncryptPrivateKey(priv, masterKey)
 	if err != nil {
-		return SessionStatus{}, err
+		return SessionStatus{}, fmt.Errorf("private key encryption failed: %w", err)
 	}
 
-	// Register keys with the server
 	if err := registerAtServer(creds.Token, pub, encPriv, salt); err != nil {
 		return SessionStatus{}, fmt.Errorf("registration failed: %w", err)
 	}
 
-	// Save locally
+	// Save to OS keyring — NOT to a file
 	newCreds := auth.Credentials{
 		Token:            creds.Token,
+		Role:             creds.Role,
 		PublicKey:        base64.StdEncoding.EncodeToString(pub[:]),
 		EncryptedPrivKey: base64.StdEncoding.EncodeToString(encPriv),
 		Salt:             base64.StdEncoding.EncodeToString(salt),
 	}
-	credDir := "credentials"
-	_ = os.MkdirAll(credDir, 0700)
-	data, _ := json.MarshalIndent(newCreds, "", "  ")
-	_ = os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
+	if err := auth.SaveSession(newCreds); err != nil {
+		return SessionStatus{}, fmt.Errorf("failed to save session: %w", err)
+	}
 
 	a.masterKey = masterKey
 	a.privKey = priv
 
-	return SessionStatus{Authenticated: true, Unlocked: true}, nil
+	return SessionStatus{
+		Authenticated: true,
+		Unlocked:      true,
+		Email:         a.email,
+		Role:          a.role,
+	}, nil
 }
 
 func (a *App) GetSessionStatus() (SessionStatus, error) {
@@ -234,9 +299,15 @@ func (a *App) GetSessionStatus() (SessionStatus, error) {
 	if err != nil {
 		return SessionStatus{Authenticated: false, Unlocked: false}, nil
 	}
+	email := parseEmailFromJWT(creds.Token)
+	expiresAt := parseExpiryFromJWT(creds.Token)
+
 	return SessionStatus{
 		Authenticated: creds.Token != "",
 		Unlocked:      a.masterKey != nil,
+		Email:         email,
+		ExpiresAt:     expiresAt,
+		Role:          creds.Role,
 	}, nil
 }
 
@@ -256,10 +327,12 @@ func (a *App) Logout() error {
 
 // serverFileInfo is the raw structure returned by GET /api/files
 type serverFileInfo struct {
-	FileKey           string `json:"file_key"`
-	MetadataNonce     string `json:"metadata_nonce"`
-	FileKeyNonce      string `json:"file_key_nonce"`
-	EncryptedMetadata string `json:"encrypted_metadata"`
+	ID                string `json:"id"`
+	Version           int    `json:"version"`
+	FileKey           []byte `json:"file_key"`
+	MetadataNonce     []byte `json:"metadata_nonce"`
+	FileKeyNonce      []byte `json:"file_key_nonce"`
+	EncryptedMetadata []byte `json:"encrypted_metadata"`
 	CreatedAt         string `json:"created_at"`
 }
 
@@ -270,13 +343,24 @@ type fileMetadata struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
-func (a *App) ListFiles() ([]VaultFile, error) {
+func (a *App) ListFiles(offset, limit int) ([]VaultFile, error) {
 	if err := a.requireUnlocked(); err != nil {
 		return nil, err
 	}
 
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
 	token := auth.GetSessionToken()
-	req, _ := http.NewRequest("GET", apiBase+"/api/files", nil)
+	reqURL := fmt.Sprintf("%s/api/files?limit=%d&offset=%d", apiBase, limit, offset)
+	req, err := http.NewRequest("GET", reqURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("request build error: %w", err)
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := (&http.Client{}).Do(req)
@@ -286,23 +370,53 @@ func (a *App) ListFiles() ([]VaultFile, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if err := a.checkResponseAuth(resp.StatusCode); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("server error: status %d", resp.StatusCode)
 	}
 
 	var raw map[string]serverFileInfo
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to parse server response: %w", err)
 	}
 
 	return a.decryptFileList(raw, false), nil
 }
 
 func (a *App) ListSharedWithMe() ([]VaultFile, error) {
-	// The existing API already merges owned + shared in GET /api/files.
-	// The server returns all files accessible to the user.
-	// For a cleaner separation, you'd add a dedicated endpoint.
-	// For now, this returns the same list (server already includes shared).
-	return a.ListFiles()
+	if err := a.requireUnlocked(); err != nil {
+		return nil, err
+	}
+
+	token := auth.GetSessionToken()
+	req, err := http.NewRequest("GET", apiBase+"/api/files/shared", nil)
+	if err != nil {
+		return nil, fmt.Errorf("request build error: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("network error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("session expired, please login again")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("server error: status %d", resp.StatusCode)
+	}
+
+	// Shared files endpoint returns a different shape: the file_key and
+	// file_key_nonce are the ones re-encrypted for this user by the owner.
+	var raw map[string]serverFileInfo
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("failed to parse server response: %w", err)
+	}
+
+	return a.decryptFileList(raw, true), nil
 }
 
 func (a *App) decryptFileList(raw map[string]serverFileInfo, shared bool) []VaultFile {
@@ -313,18 +427,14 @@ func (a *App) decryptFileList(raw map[string]serverFileInfo, shared bool) []Vaul
 			ID:        id,
 			CreatedAt: info.CreatedAt,
 			Shared:    shared,
+			Version:   info.Version,
 		}
 
-		// Decrypt metadata to get filename and size
-		dekEncBytes, _ := base64.StdEncoding.DecodeString(info.FileKey)
-		dekNonceBytes, _ := base64.StdEncoding.DecodeString(info.FileKeyNonce)
+		dek, err := crypto.DecryptDEKWithPrivateKey(info.FileKey, info.FileKeyNonce, a.privKey)
 
-		dek, err := crypto.DecryptDEKWithPrivateKey(dekEncBytes, dekNonceBytes, a.privKey)
 		if err == nil {
-			metaBytes, _ := base64.StdEncoding.DecodeString(info.EncryptedMetadata)
-			metaNonceBytes, _ := base64.StdEncoding.DecodeString(info.MetadataNonce)
+			plainMeta, err := crypto.DecryptFileContent(info.EncryptedMetadata, info.MetadataNonce, dek)
 
-			plainMeta, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek)
 			if err == nil {
 				var meta fileMetadata
 				if json.Unmarshal(plainMeta, &meta) == nil {
@@ -335,7 +445,7 @@ func (a *App) decryptFileList(raw map[string]serverFileInfo, shared bool) []Vaul
 		}
 
 		if vf.Name == "" {
-			vf.Name = "[encrypted]" // fallback if decryption fails
+			vf.Name = "[encrypted]"
 		}
 
 		files = append(files, vf)
@@ -344,14 +454,12 @@ func (a *App) decryptFileList(raw map[string]serverFileInfo, shared bool) []Vaul
 	return files
 }
 
-// UploadFile opens a native file dialog, encrypts the chosen file,
-// and uploads it to the server. Progress events are emitted throughout.
+// UploadFile opens a native file dialog, encrypts the chosen file, and uploads.
 func (a *App) UploadFile() (VaultFile, error) {
 	if err := a.requireUnlocked(); err != nil {
 		return VaultFile{}, err
 	}
 
-	// Open native OS file picker via Wails
 	filePath, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		Title: "Choose a file to upload to Omazon Vault",
 	})
@@ -365,7 +473,15 @@ func (a *App) UploadFile() (VaultFile, error) {
 	}
 	defer file.Close()
 
-	fileInfo, _ := file.Stat()
+	fileInfo, err := file.Stat()
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("cannot stat file: %w", err)
+	}
+
+	const maxUploadSize = 2 * 1024 * 1024 * 1024 // 2 GB
+	if fileInfo.Size() > maxUploadSize {
+		return VaultFile{}, fmt.Errorf("file too large (max 2 GB); split it first")
+	}
 	fileName := fileInfo.Name()
 	fakeID := "uploading-" + fileName
 
@@ -373,19 +489,31 @@ func (a *App) UploadFile() (VaultFile, error) {
 
 	// ── Crypto (identical to CLI handlers/uploadfile.go) ──────────────
 
-	dek, _ := crypto.GenerateDEK()
+	dek, err := crypto.GenerateDEK()
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("DEK generation failed: %w", err)
+	}
 	myPubKey := auth.GetMyPublicKey()
-	protectedDEK, keyNonce, _ := crypto.EncryptDEKWithPublicKey(dek, myPubKey)
-
+	protectedDEK, keyNonce, err := crypto.EncryptDEKWithPublicKey(dek, myPubKey)
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("DEK encryption failed: %w", err)
+	}
 	metadata := map[string]interface{}{
 		"file_name": fileName,
-		"owner":     "me",
+		"owner":     a.email,
 		"version":   1,
 		"timestamp": time.Now().Unix(),
 		"file_size": fileInfo.Size(),
 	}
-	metadataBytes, _ := json.Marshal(metadata)
-	encryptedMetadata, metaNonce, _ := crypto.EncryptFileContent(metadataBytes, dek)
+	metadataBytes, err := json.Marshal(metadata)
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("metadata serialization failed: %w", err)
+	}
+
+	encryptedMetadata, metaNonce, err := crypto.EncryptFileContent(metadataBytes, dek)
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("metadata encryption failed: %w", err)
+	}
 
 	const maxBlockSize = 1024 * 1024
 	const headerSize = 5
@@ -399,8 +527,8 @@ func (a *App) UploadFile() (VaultFile, error) {
 	a.emitProgress(fakeID, fileName, "encrypting", 0.1)
 
 	for {
-		bytesRead, err := file.Read(buffer)
-		if bytesRead == 0 && err == io.EOF && chunkIndex > 0 {
+		bytesRead, readErr := file.Read(buffer)
+		if bytesRead == 0 && readErr == io.EOF && chunkIndex > 0 {
 			break
 		}
 
@@ -411,18 +539,23 @@ func (a *App) UploadFile() (VaultFile, error) {
 
 		paddingUsed := dataSize - bytesRead
 		if paddingUsed > 0 {
-			cryptoRand.Read(block[5+bytesRead : maxBlockSize-4])
+			if _, err := cryptoRand.Read(block[5+bytesRead : maxBlockSize-4]); err != nil {
+				return VaultFile{}, fmt.Errorf("padding generation failed: %w", err)
+			}
 		}
 		binary.BigEndian.PutUint32(block[maxBlockSize-4:], uint32(paddingUsed))
 
-		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(block, dek)
+		encryptedChunk, chunkNonce, err := crypto.EncryptFileContent(block, dek)
+		if err != nil {
+			return VaultFile{}, fmt.Errorf("chunk %d encryption failed: %w", chunkIndex, err)
+		}
 		allChunks = append(allChunks, map[string]interface{}{
-			"encrypted_chunk_data": base64.StdEncoding.EncodeToString(encryptedChunk),
-			"nonce":                base64.StdEncoding.EncodeToString(chunkNonce),
-			"chunk_metadata":       base64.StdEncoding.EncodeToString([]byte("{}")),
+			"encrypted_chunk_data": encryptedChunk,
+			"nonce":                chunkNonce,
+			"chunk_metadata":       []byte("{}"),
 		})
 
-		if err == io.EOF {
+		if readErr == io.EOF {
 			break
 		}
 		chunkIndex++
@@ -434,40 +567,53 @@ func (a *App) UploadFile() (VaultFile, error) {
 		a.emitProgress(fakeID, fileName, "encrypting", progress)
 	}
 
-	// Add dummy chunks (obfuscation — same as CLI)
-	numDummies := mathRand.Intn(4) + 2
+	numDummiesBytes := make([]byte, 1)
+	cryptoRand.Read(numDummiesBytes)
+	numDummies := int(numDummiesBytes[0]%4) + 2
 	for i := 0; i < numDummies; i++ {
 		block := make([]byte, maxBlockSize)
 		cryptoRand.Read(block)
 		binary.BigEndian.PutUint32(block[0:4], 999999)
 		block[4] = 1
-		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(block, dek)
+		encryptedChunk, chunkNonce, err := crypto.EncryptFileContent(block, dek)
+		if err != nil {
+			return VaultFile{}, fmt.Errorf("dummy chunk encryption failed: %w", err)
+		}
 		allChunks = append(allChunks, map[string]interface{}{
-			"encrypted_chunk_data": base64.StdEncoding.EncodeToString(encryptedChunk),
-			"nonce":                base64.StdEncoding.EncodeToString(chunkNonce),
-			"chunk_metadata":       base64.StdEncoding.EncodeToString([]byte("{}")),
+			"encrypted_chunk_data": encryptedChunk,
+			"nonce":                chunkNonce,
+			"chunk_metadata":       []byte("{}"),
 		})
 	}
 
-	mathRand.Shuffle(len(allChunks), func(i, j int) {
+	for i := len(allChunks) - 1; i > 0; i-- {
+		jBytes := make([]byte, 1)
+		cryptoRand.Read(jBytes)
+		j := int(jBytes[0]) % (i + 1)
 		allChunks[i], allChunks[j] = allChunks[j], allChunks[i]
-	})
+	}
 
 	a.emitProgress(fakeID, fileName, "uploading", 0)
 
 	// ── Upload ────────────────────────────────────────────────────────
 
 	payload := map[string]interface{}{
-		"encrypted_metadata": base64.StdEncoding.EncodeToString(encryptedMetadata),
-		"metadata_nonce":     base64.StdEncoding.EncodeToString(metaNonce),
-		"file_key":           base64.StdEncoding.EncodeToString(protectedDEK),
-		"file_key_nonce":     base64.StdEncoding.EncodeToString(keyNonce),
+		"encrypted_metadata": encryptedMetadata,
+		"metadata_nonce":     metaNonce,
+		"file_key":           protectedDEK,
+		"file_key_nonce":     keyNonce,
 		"file_data":          allChunks,
 	}
 
-	jsonData, _ := json.Marshal(payload)
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("payload serialization failed: %w", err)
+	}
 	token := auth.GetSessionToken()
-	req, _ := http.NewRequest("POST", apiBase+"/api/files", bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest("POST", apiBase+"/api/files", bytes.NewBuffer(jsonData))
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("request build error: %w", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 
@@ -478,6 +624,9 @@ func (a *App) UploadFile() (VaultFile, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if err := a.checkResponseAuth(resp.StatusCode); err != nil {
+			return VaultFile{}, err
+		}
 		body, _ := io.ReadAll(resp.Body)
 		return VaultFile{}, fmt.Errorf("server rejected upload: %s", body)
 	}
@@ -516,41 +665,42 @@ func (a *App) DownloadFile(fileID string) (string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if err := a.checkResponseAuth(resp.StatusCode); err != nil {
+			return "", err
+		}
 		return "", fmt.Errorf("server error: status %d", resp.StatusCode)
 	}
 
 	var dlResp struct {
-		FileKey           string `json:"file_key"`
-		FileKeyNonce      string `json:"file_key_nonce"`
-		EncryptedMetadata string `json:"encrypted_metadata"`
-		MetadataNonce     string `json:"metadata_nonce"`
+		FileKey           []byte `json:"file_key"`
+		FileKeyNonce      []byte `json:"file_key_nonce"`
+		EncryptedMetadata []byte `json:"encrypted_metadata"`
+		MetadataNonce     []byte `json:"metadata_nonce"`
 		Chunks            []struct {
-			EncryptedChunkData string `json:"encrypted_chunk_data"`
-			Nonce              string `json:"nonce"`
+			EncryptedChunkData []byte `json:"encrypted_chunk_data"`
+			Nonce              []byte `json:"nonce"`
 		} `json:"file_data"`
 	}
-	json.NewDecoder(resp.Body).Decode(&dlResp)
+
+	if err := json.NewDecoder(resp.Body).Decode(&dlResp); err != nil {
+		return "", fmt.Errorf("failed to parse server response: %w", err)
+	}
 
 	// Decrypt the DEK
-	dekEncBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKey)
-	dekNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKeyNonce)
-	dek, err := crypto.DecryptDEKWithPrivateKey(dekEncBytes, dekNonceBytes, a.privKey)
+	dek, err := crypto.DecryptDEKWithPrivateKey(dlResp.FileKey, dlResp.FileKeyNonce, a.privKey)
 	if err != nil {
 		return "", fmt.Errorf("decryption failed (wrong vault password?)")
 	}
 
 	// Decrypt metadata to get original filename
 	fileName := fileID
-	metaBytes, _ := base64.StdEncoding.DecodeString(dlResp.EncryptedMetadata)
-	metaNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.MetadataNonce)
-	if plainMeta, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek); err == nil {
+	if plainMeta, err := crypto.DecryptFileContent(dlResp.EncryptedMetadata, dlResp.MetadataNonce, dek); err == nil {
 		var meta fileMetadata
 		if json.Unmarshal(plainMeta, &meta) == nil && meta.FileName != "" {
 			fileName = meta.FileName
 		}
 	}
 
-	// Open native save dialog
 	savePath, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
 		Title:           "Save decrypted file as...",
 		DefaultFilename: fileName,
@@ -567,22 +717,31 @@ func (a *App) DownloadFile(fileID string) (string, error) {
 
 	a.emitProgress(fileID, fileName, "decrypting", 0)
 
-	// Decrypt and write chunks (identical block format as CLI)
 	const maxBlockSize = 1024 * 1024
 	const headerSize = 5
 	const footerSize = 4
 	const dataSize = maxBlockSize - headerSize - footerSize
 
-	for i, chunk := range dlResp.Chunks {
-		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunk.EncryptedChunkData)
-		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunk.Nonce)
+	realChunkCount := 0
+	for _, chunk := range dlResp.Chunks {
+		decrypted, err := crypto.DecryptFileContent(chunk.EncryptedChunkData, chunk.Nonce, dek)
+		if err != nil || len(decrypted) < maxBlockSize {
+			continue
+		}
+		if decrypted[4] == 1 { // isDummy
+			continue
+		}
+		realChunkCount++
+	}
 
-		decrypted, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
+	realIndex := 0
+	for _, chunk := range dlResp.Chunks {
+		decrypted, err := crypto.DecryptFileContent(chunk.EncryptedChunkData, chunk.Nonce, dek)
 		if err != nil || len(decrypted) < maxBlockSize {
 			continue
 		}
 
-		realIndex := binary.BigEndian.Uint32(decrypted[0:4])
+		blockIndex := binary.BigEndian.Uint32(decrypted[0:4])
 		isDummy := decrypted[4] == 1
 		if isDummy {
 			continue
@@ -595,10 +754,14 @@ func (a *App) DownloadFile(fileID string) (string, error) {
 		}
 
 		realData := decrypted[headerSize : headerSize+realDataSize]
-		offset := int64(realIndex) * int64(dataSize)
-		outFile.WriteAt(realData, offset)
+		offset := int64(blockIndex) * int64(dataSize)
+		if _, err := outFile.WriteAt(realData, offset); err != nil {
+			return "", fmt.Errorf("write failed: %w", err)
+		}
 
-		progress := float64(i+1) / float64(len(dlResp.Chunks))
+		realIndex++
+		progress := float64(realIndex) / float64(max(realChunkCount, 1))
+
 		a.emitProgress(fileID, fileName, "decrypting", progress)
 	}
 
@@ -622,9 +785,51 @@ func (a *App) DeleteFile(fileID string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		if err := a.checkResponseAuth(resp.StatusCode); err != nil {
+			return err
+		}
 		return fmt.Errorf("delete failed: status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func (a *App) ListFileVersions(fileID string) ([]FileVersion, error) {
+	if err := a.requireUnlocked(); err != nil {
+		return nil, err
+	}
+
+	token := auth.GetSessionToken()
+	req, _ := http.NewRequest("GET", apiBase+"/api/files/"+fileID+"/versions", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("network error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("server error: status %d", resp.StatusCode)
+	}
+
+	// Server returns map[fileID]{ version, created_at, ... }
+	var raw map[string]struct {
+		Version   int    `json:"version"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, fmt.Errorf("failed to parse versions: %w", err)
+	}
+
+	var versions []FileVersion
+	for id, v := range raw {
+		versions = append(versions, FileVersion{
+			ID:        id,
+			Version:   v.Version,
+			CreatedAt: v.CreatedAt,
+		})
+	}
+	return versions, nil
 }
 
 // ─────────────────────────────────────────────────────────
@@ -641,15 +846,20 @@ func (a *App) ShareWithUser(fileID, recipientEmail string) error {
 	token := auth.GetSessionToken()
 	client := &http.Client{}
 
-	// Get target user's public key
-	req, _ := http.NewRequest("GET", apiBase+"/api/users/"+recipientEmail+"/public-key", nil)
+	safeEmail := url.PathEscape(recipientEmail)
+	req, _ := http.NewRequest("GET", apiBase+"/api/users/"+safeEmail+"/public-key", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("network error getting public key")
 	}
+
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if err := a.checkResponseAuth(resp.StatusCode); err != nil {
+			return err
+		}
 		return fmt.Errorf("user %s not found in the vault", recipientEmail)
 	}
 
@@ -657,7 +867,10 @@ func (a *App) ShareWithUser(fileID, recipientEmail string) error {
 		PublicKey string `json:"public_key"`
 	}
 	json.NewDecoder(resp.Body).Decode(&pkResp)
-	targetPubKeyBytes, _ := base64.StdEncoding.DecodeString(pkResp.PublicKey)
+	targetPubKeyBytes, err := base64.StdEncoding.DecodeString(pkResp.PublicKey)
+	if err != nil || len(targetPubKeyBytes) != 32 {
+		return fmt.Errorf("invalid public key received for %s", recipientEmail)
+	}
 	var targetPubKey [32]byte
 	copy(targetPubKey[:], targetPubKeyBytes)
 
@@ -670,21 +883,22 @@ func (a *App) ShareWithUser(fileID, recipientEmail string) error {
 	}
 	defer resp2.Body.Close()
 
-	var dlResp struct {
-		FileKey      string `json:"file_key"`
-		FileKeyNonce string `json:"file_key_nonce"`
+	var keyFields struct {
+		FileKey      []byte `json:"file_key"`
+		FileKeyNonce []byte `json:"file_key_nonce"`
 	}
-	json.NewDecoder(resp2.Body).Decode(&dlResp)
+	json.NewDecoder(resp2.Body).Decode(&keyFields)
 
-	dekEncBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKey)
-	dekNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKeyNonce)
-	dek, err := crypto.DecryptDEKWithPrivateKey(dekEncBytes, dekNonceBytes, a.privKey)
+	dek, err := crypto.DecryptDEKWithPrivateKey(keyFields.FileKey, keyFields.FileKeyNonce, a.privKey)
 	if err != nil {
-		return fmt.Errorf("decryption error")
+		return fmt.Errorf("decryption error: are you the file owner?")
 	}
 
 	// Re-encrypt DEK with the target's public key
-	newEncryptedDEK, newNonce, _ := crypto.EncryptDEKWithPublicKey(dek, targetPubKey)
+	newEncryptedDEK, newNonce, err := crypto.EncryptDEKWithPublicKey(dek, targetPubKey)
+	if err != nil {
+		return fmt.Errorf("re-encryption failed: %w", err)
+	}
 
 	payload := map[string]string{
 		"file_id":        fileID,
@@ -727,15 +941,14 @@ func (a *App) CreatePublicLink(fileID string) (PublicLink, error) {
 	}
 	defer resp.Body.Close()
 
-	var dlResp struct {
-		FileKey      string `json:"file_key"`
-		FileKeyNonce string `json:"file_key_nonce"`
+	var keyFields struct {
+		FileKey      []byte `json:"file_key"`
+		FileKeyNonce []byte `json:"file_key_nonce"`
 	}
-	json.NewDecoder(resp.Body).Decode(&dlResp)
+	json.NewDecoder(resp.Body).Decode(&keyFields)
 
-	dekEncBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKey)
-	dekNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKeyNonce)
-	dek, err := crypto.DecryptDEKWithPrivateKey(dekEncBytes, dekNonceBytes, a.privKey)
+	dek, err := crypto.DecryptDEKWithPrivateKey(keyFields.FileKey, keyFields.FileKeyNonce, a.privKey)
+
 	if err != nil {
 		return PublicLink{}, fmt.Errorf("decryption error")
 	}
@@ -743,16 +956,24 @@ func (a *App) CreatePublicLink(fileID string) (PublicLink, error) {
 	// Generate a random symmetric key for the public link
 	// (same approach as CLI's sharefile_anonymous.go)
 	publicToken := make([]byte, 32)
-	rand.Read(publicToken)
+	if _, err := cryptoRand.Read(publicToken); err != nil {
+		return PublicLink{}, fmt.Errorf("token generation failed: %w", err)
+	}
 
-	// Encrypt DEK with the public token using XChaCha20-Poly1305
-	// Import: "golang.org/x/crypto/chacha20poly1305"
+	aead, err := chacha20poly1305.NewX(publicToken)
+	if err != nil {
+		return PublicLink{}, fmt.Errorf("cipher init failed: %w", err)
+	}
+	publicNonce := make([]byte, aead.NonceSize())
+	if _, err := cryptoRand.Read(publicNonce); err != nil {
+		return PublicLink{}, fmt.Errorf("nonce generation failed: %w", err)
+	}
+	publicEncryptedDEK := aead.Seal(nil, publicNonce, dek, nil)
+
 	payload := map[string]string{
-		"file_id": fileID,
-		// The CLI uses chacha20poly1305 directly here; see sharefile_anonymous.go
-		// for the exact implementation to copy.
-		"public_encrypted_dek": base64.StdEncoding.EncodeToString(dek), // placeholder
-		"public_dek_nonce":     base64.StdEncoding.EncodeToString(publicToken[:24]),
+		"file_id":              fileID,
+		"public_encrypted_dek": base64.StdEncoding.EncodeToString(publicEncryptedDEK),
+		"public_dek_nonce":     base64.StdEncoding.EncodeToString(publicNonce),
 	}
 	jsonData, _ := json.Marshal(payload)
 
@@ -761,9 +982,14 @@ func (a *App) CreatePublicLink(fileID string) (PublicLink, error) {
 	req2.Header.Set("Authorization", "Bearer "+token)
 	resp2, err := client.Do(req2)
 	if err != nil {
-		return PublicLink{}, err
+		return PublicLink{}, fmt.Errorf("link creation request failed")
 	}
 	defer resp2.Body.Close()
+
+	if resp2.StatusCode != http.StatusCreated && resp2.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp2.Body)
+		return PublicLink{}, fmt.Errorf("server error creating link: %s", body)
+	}
 
 	var linkResp struct {
 		PublicLinkID string `json:"public_link_id"`
@@ -771,9 +997,8 @@ func (a *App) CreatePublicLink(fileID string) (PublicLink, error) {
 	json.NewDecoder(resp2.Body).Decode(&linkResp)
 
 	tokenBase64 := base64.URLEncoding.EncodeToString(publicToken)
-	url := fmt.Sprintf("omazon://public/%s#%s", linkResp.PublicLinkID, tokenBase64)
-
-	return PublicLink{URL: url}, nil
+	linkURL := fmt.Sprintf("omazon://public/%s#%s", linkResp.PublicLinkID, tokenBase64)
+	return PublicLink{URL: linkURL}, nil
 }
 
 // ─────────────────────────────────────────────────────────
@@ -796,6 +1021,43 @@ func (a *App) emitProgress(fileID, fileName, phase string, progress float64) {
 	})
 }
 
+func parseEmailFromJWT(tokenStr string) string {
+	parts := strings.Split(tokenStr, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Email string `json:"email"`
+		Name  string `json:"name"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	return claims.Email
+}
+
+func parseExpiryFromJWT(tokenStr string) string {
+	parts := strings.Split(tokenStr, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Exp int64 `json:"exp"`
+	}
+	if json.Unmarshal(payload, &claims) != nil || claims.Exp == 0 {
+		return ""
+	}
+	return time.Unix(claims.Exp, 0).UTC().Format(time.RFC3339)
+}
+
 // registerAtServer sends the user's crypto keys to the server during
 // first-time registration. Equivalent to cli/pkg/api.RegisterAtServer().
 func registerAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) error {
@@ -804,13 +1066,16 @@ func registerAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) e
 		"encrypted_private_key": base64.StdEncoding.EncodeToString(encPriv),
 		"salt":                  base64.StdEncoding.EncodeToString(salt),
 	}
-	jsonData, _ := json.Marshal(payload)
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("payload serialization failed: %w", err)
+	}
 	req, _ := http.NewRequest("POST", apiBase+"/api/register", bytes.NewBuffer(jsonData))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("network error: %w", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
@@ -819,32 +1084,55 @@ func registerAtServer(token string, pub [32]byte, encPriv []byte, salt []byte) e
 	return nil
 }
 
-// syncKeysFromServer fetches and saves keys for an existing user.
-// Equivalent to cli/pkg/api.SyncKeysFromServer().
-func syncKeysFromServer(token string) {
-	req, _ := http.NewRequest("GET", apiBase+"/api/user/keys", nil)
+// syncKeysFromServer fetches and saves keys for an existing user into the OS keyring.
+func syncKeysFromServer(a *App, token, role string) error {
+	req, err := http.NewRequest("GET", apiBase+"/api/user/keys", nil)
+	if err != nil {
+		return fmt.Errorf("request creation failed: %w", err)
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
+
 	resp, err := (&http.Client{}).Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return
+	if err != nil {
+		return fmt.Errorf("network error syncing keys: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		if err := a.checkResponseAuth(resp.StatusCode); err != nil {
+			return err
+		}
+		return fmt.Errorf("server returned %d when syncing keys", resp.StatusCode)
+	}
 
 	var keys struct {
 		PublicKey           string `json:"public_key"`
 		EncryptedPrivateKey string `json:"encrypted_private_key"`
 		Salt                string `json:"salt"`
 	}
-	json.NewDecoder(resp.Body).Decode(&keys)
+	if err := json.NewDecoder(resp.Body).Decode(&keys); err != nil {
+		return fmt.Errorf("failed to parse keys from server: %w", err)
+	}
 
 	creds := auth.Credentials{
 		Token:            token,
+		Role:             role,
 		PublicKey:        keys.PublicKey,
 		EncryptedPrivKey: keys.EncryptedPrivateKey,
 		Salt:             keys.Salt,
 	}
-	credDir := "credentials"
-	_ = os.MkdirAll(credDir, 0700)
-	data, _ := json.MarshalIndent(creds, "", "  ")
-	_ = os.WriteFile(filepath.Join(credDir, "session.json"), data, 0600)
+	return auth.SaveSession(creds)
+}
+
+// --- Token expiring logic ---
+
+// checkResponseAuth checks if a 401 Unauthorized was returned.
+// If so, it logs the user out locally and tells the React frontend to redirect.
+func (a *App) checkResponseAuth(statusCode int) error {
+	if statusCode == http.StatusUnauthorized {
+		a.Logout() // Zeros out memory and clears OS Keyring
+		wailsruntime.EventsEmit(a.ctx, "vault:session-expired", true)
+		return fmt.Errorf("session expired — please log in again")
+	}
+	return nil
 }

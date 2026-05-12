@@ -26,7 +26,16 @@ export interface VaultFile {
   shared?: boolean
   /** When `shared` is true, the email of the owner who shared the file. */
   ownerEmail?: string
+  /** File version number (1 = original, 2+ = re-upload). */
+  version?: number
 }
+
+export interface FileVersion {
+  id: string
+  version: number
+  createdAt: string
+}
+
 
 /** Session information exposed to the UI. */
 export interface SessionStatus {
@@ -38,6 +47,7 @@ export interface SessionStatus {
   name?: string
   /** ISO-8601 expiry of the current token. */
   expiresAt?: string
+  role?: string
 }
 
 /** Progress event payload emitted by Go via Wails runtime events. */
@@ -65,13 +75,14 @@ export interface WailsAppAPI {
   Logout: () => Promise<void>
 
   // -------- Files --------
-  ListFiles: () => Promise<VaultFile[]>
+  ListFiles: (offset: number, limit: number) => Promise<VaultFile[]>
   ListSharedWithMe: () => Promise<VaultFile[]>
   /** Opens the OS-native file picker in Go, encrypts, uploads. */
   UploadFile: () => Promise<VaultFile>
   /** Opens a save dialog in Go, downloads + decrypts to the chosen path. */
   DownloadFile: (fileId: string) => Promise<string>
   DeleteFile: (fileId: string) => Promise<void>
+  ListFileVersions: (fileId: string) => Promise<FileVersion[]>
 
   // -------- Sharing --------
   ShareWithUser: (fileId: string, recipientEmail: string) => Promise<void>

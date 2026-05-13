@@ -22,7 +22,12 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-const apiBase = "http://localhost:8080"
+var apiBase = func() string {
+	if v := os.Getenv("VAULT_API_URL"); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return "http://localhost:8080"
+}()
 
 // App is the single struct bound into the JS runtime via Wails.
 // The masterKey and privKey live ONLY in Go memory — never sent to JS.

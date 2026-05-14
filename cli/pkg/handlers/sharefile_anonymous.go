@@ -202,6 +202,12 @@ func DownloadPublicLink(fullLink string) {
 
 	fmt.Println("Decrypting and saving file...")
 
+	type validBlock struct {
+		index uint32
+		data  []byte
+	}
+	var fileBlocks []validBlock
+
 	for i, chunkData := range dlResp.Chunks {
 		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkData.EncryptedChunkData)
 		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunkData.Nonce)
@@ -212,17 +218,35 @@ func DownloadPublicLink(fullLink string) {
 			return
 		}
 
-		if i == len(dlResp.Chunks)-1 {
-			paddingSize := int(binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:]))
-			realDataSize := len(decryptedChunk) - paddingSize
-
-			if realDataSize >= 0 && realDataSize <= len(decryptedChunk) {
-				decryptedChunk = decryptedChunk[:realDataSize]
-			}
+		if decryptedChunk[4] == 1 {
+			continue
 		}
 
-		outFile.Write(decryptedChunk)
-		fmt.Printf("\rChunk %d", i+1)
+		chunkIndex := binary.BigEndian.Uint32(decryptedChunk[0:4])
+
+		paddingSize := binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:])
+
+		endOfDataIndex := len(decryptedChunk) - 4 - int(paddingSize)
+		realData := decryptedChunk[5:endOfDataIndex]
+
+		fileBlocks = append(fileBlocks, validBlock{
+			index: chunkIndex,
+			data:  realData,
+		})
+
+		fmt.Printf("\rProcessed Chunk %d/%d", i+1, len(dlResp.Chunks))
+	}
+
+	for i := 0; i < len(fileBlocks)-1; i++ {
+		for j := i + 1; j < len(fileBlocks); j++ {
+			if fileBlocks[i].index > fileBlocks[j].index {
+				fileBlocks[i], fileBlocks[j] = fileBlocks[j], fileBlocks[i]
+			}
+		}
+	}
+
+	for _, block := range fileBlocks {
+		outFile.Write(block.data)
 	}
 
 	fmt.Println("\nFile transferred and decrypted with success!")

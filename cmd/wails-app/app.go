@@ -15,6 +15,7 @@ import (
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -1151,27 +1152,28 @@ func (a *App) DownloadPublicLink(linkURL string) (string, error) {
 		return "", err
 	}
 
-	// 1. Parse the omazon link
-	if !strings.HasPrefix(linkURL, "omazon://public/") {
+	prefix := "omazon://public/"
+	if !strings.HasPrefix(linkURL, prefix) {
 		return "", fmt.Errorf("invalid public link format")
 	}
 
-	parts := strings.Split(strings.TrimPrefix(linkURL, "omazon://public/"), "#")
+	pathAndFragment := strings.TrimPrefix(linkURL, prefix)
+	parts := strings.Split(pathAndFragment, "#")
 	if len(parts) != 2 {
-		return "", fmt.Errorf("invalid public link format (missing token)")
+		return "", fmt.Errorf("corrupted link")
 	}
 
 	publicLinkID := parts[0]
 	tokenBase64 := parts[1]
 
 	publicToken, err := base64.URLEncoding.DecodeString(tokenBase64)
-	if err != nil {
-		return "", fmt.Errorf("invalid token encoding: %v", err)
+	if err != nil || len(publicToken) != 32 {
+		return "", fmt.Errorf("secret key invalid")
 	}
 
 	a.emitProgress(publicLinkID, publicLinkID, "downloading", 0)
 
-	// 2. Fetch from the public endpoint
+	// Fetch from the public endpoint
 	req, _ := http.NewRequest("GET", apiBase+"/api/public-links/"+publicLinkID, nil)
 	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
@@ -1183,12 +1185,13 @@ func (a *App) DownloadPublicLink(linkURL string) (string, error) {
 		return "", fmt.Errorf("server error: status %d", resp.StatusCode)
 	}
 
+	// Using the struct mapping that matches your new CLI implementation
 	var dlResp struct {
-		PublicEncryptedDEK string `json:"public_encrypted_dek"`
-		PublicDEKNonce     string `json:"public_dek_nonce"`
-		EncryptedMetadata  string `json:"encrypted_metadata"`
-		MetadataNonce      string `json:"metadata_nonce"`
-		Chunks             []struct {
+		FileKey           string `json:"file_key"`
+		FileKeyNonce      string `json:"file_key_nonce"`
+		EncryptedMetadata string `json:"encrypted_metadata"`
+		MetadataNonce     string `json:"metadata_nonce"`
+		Chunks            []struct {
 			EncryptedChunkData string `json:"encrypted_chunk_data"`
 			Nonce              string `json:"nonce"`
 		} `json:"file_data"`
@@ -1197,21 +1200,20 @@ func (a *App) DownloadPublicLink(linkURL string) (string, error) {
 		return "", fmt.Errorf("failed to parse server response: %w", err)
 	}
 
-	// 3. Decrypt the DEK using the Token from the link (XChaCha20Poly1305)
-	encDEK, _ := base64.StdEncoding.DecodeString(dlResp.PublicEncryptedDEK)
-	dekNonce, _ := base64.StdEncoding.DecodeString(dlResp.PublicDEKNonce)
+	dekEncBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKey)
+	dekNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKeyNonce)
 
 	aead, err := chacha20poly1305.NewX(publicToken)
 	if err != nil {
 		return "", fmt.Errorf("failed to initialize cipher: %w", err)
 	}
 
-	dek, err := aead.Open(nil, dekNonce, encDEK, nil)
+	dek, err := aead.Open(nil, dekNonceBytes, dekEncBytes, nil)
 	if err != nil {
-		return "", fmt.Errorf("failed to decrypt file key (invalid link or token)")
+		return "", fmt.Errorf("error decrypting file key")
 	}
 
-	// 4. Decrypt metadata
+	// Decrypt metadata to get filename
 	fileName := "shared_file_" + publicLinkID
 	metaBytes, _ := base64.StdEncoding.DecodeString(dlResp.EncryptedMetadata)
 	metaNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.MetadataNonce)
@@ -1222,7 +1224,7 @@ func (a *App) DownloadPublicLink(linkURL string) (string, error) {
 		}
 	}
 
-	// 5. Open native save dialog
+	// Open native save dialog
 	savePath, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
 		Title:           "Save decrypted public file as...",
 		DefaultFilename: fileName,
@@ -1239,38 +1241,55 @@ func (a *App) DownloadPublicLink(linkURL string) (string, error) {
 
 	a.emitProgress(publicLinkID, fileName, "decrypting", 0)
 
-	// 6. Decrypt and write chunks
-	const maxBlockSize = 1024 * 1024
-	const headerSize = 5
-	const footerSize = 4
-	const dataSize = maxBlockSize - headerSize - footerSize
+	// Block processing logic matching CLI
+	type validBlock struct {
+		index uint32
+		data  []byte
+	}
+	var fileBlocks []validBlock
 
-	for i, chunk := range dlResp.Chunks {
-		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunk.EncryptedChunkData)
-		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunk.Nonce)
+	for i, chunkData := range dlResp.Chunks {
+		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkData.EncryptedChunkData)
+		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunkData.Nonce)
 
-		decrypted, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
-		if err != nil || len(decrypted) < maxBlockSize {
+		decryptedChunk, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
+		if err != nil {
+			return "", fmt.Errorf("chunk error %d", i+1)
+		}
+
+		if decryptedChunk[4] == 1 { // Dummy chunk
 			continue
 		}
 
-		realIndex := binary.BigEndian.Uint32(decrypted[0:4])
-		if decrypted[4] == 1 { // Skip dummy chunks
-			continue
+		chunkIndex := binary.BigEndian.Uint32(decryptedChunk[0:4])
+		paddingSize := binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:])
+
+		endOfDataIndex := len(decryptedChunk) - 4 - int(paddingSize)
+		if endOfDataIndex < 5 || endOfDataIndex > len(decryptedChunk) {
+			return "", fmt.Errorf("corrupt chunk padding at index %d", i+1)
 		}
 
-		paddingSize := int(binary.BigEndian.Uint32(decrypted[maxBlockSize-4:]))
-		realDataSize := dataSize - paddingSize
-		if realDataSize < 0 || realDataSize > dataSize {
-			realDataSize = 0
-		}
+		realData := decryptedChunk[5:endOfDataIndex]
 
-		realData := decrypted[headerSize : headerSize+realDataSize]
-		offset := int64(realIndex) * int64(dataSize)
-		outFile.WriteAt(realData, offset)
+		fileBlocks = append(fileBlocks, validBlock{
+			index: chunkIndex,
+			data:  realData,
+		})
 
 		progress := float64(i+1) / float64(len(dlResp.Chunks))
 		a.emitProgress(publicLinkID, fileName, "decrypting", progress)
+	}
+
+	// Sort blocks (Better alternative to CLI's Bubble Sort)
+	sort.Slice(fileBlocks, func(i, j int) bool {
+		return fileBlocks[i].index < fileBlocks[j].index
+	})
+
+	// Write sequentially
+	for _, block := range fileBlocks {
+		if _, err := outFile.Write(block.data); err != nil {
+			return "", fmt.Errorf("error writing file: %w", err)
+		}
 	}
 
 	a.emitProgress(publicLinkID, fileName, "done", 1)

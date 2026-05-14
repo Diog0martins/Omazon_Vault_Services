@@ -67,11 +67,13 @@ export function Dashboard({ session, onSessionChange, onLogout }: Props) {
   }, [reload])
 
   useEffect(() => {
+    if (active !== "shared") return;
     const interval = setInterval(() => {
+      
       void reload(true)
     }, 10000)
     return () => clearInterval(interval)
-  }, [reload])
+  }, [active, reload])
 
   useEffect(() => {
     const off = onEvent("vault:progress", (evt) => {
@@ -170,6 +172,18 @@ export function Dashboard({ session, onSessionChange, onLogout }: Props) {
     if (active === "shared") {
       source = [...sharedFiles, ...importedLinks]
     }
+
+    source.sort((a, b) => {
+      const dateA = new Date(a.createdAt).getTime() || 0;
+      const dateB = new Date(b.createdAt).getTime() || 0;
+      
+      // If dates are identical, fallback to alphabetical order by name
+      if (dateA === dateB) {
+        return a.name.localeCompare(b.name);
+      }
+      return dateB - dateA;
+    });
+
     if (!query.trim()) return source
     const q = query.toLowerCase()
     return source.filter(

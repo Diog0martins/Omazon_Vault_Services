@@ -137,17 +137,17 @@ func ListSharedFiles(c *gin.Context) {
 		return
 	}
 
-	response := make(map[string]FileInfo)
+	response := make(map[string]interface{})
 	for _, dbFile := range dbFiles {
-		response[dbFile.ID] = FileInfo{
-			ID:                dbFile.ID,
-			Version:           dbFile.Version,
-			EncryptedMetadata: dbFile.EncryptedMetadata,
-			Metadata_nonce:    dbFile.Metadata_nonce,
-			// Return the DEK re-encrypted for this user from file_permission
-			FileKey:        dbFile.SharedEncryptedFileKey,
-			File_key_nonce: dbFile.SharedFileKeyNonce,
-			CreatedAt:      dbFile.CreatedAt.Format(time.RFC3339),
+		response[dbFile.ID] = gin.H{
+			"id":                 dbFile.ID,
+			"version":            dbFile.Version,
+			"encrypted_metadata": dbFile.EncryptedMetadata,
+			"metadata_nonce":     dbFile.Metadata_nonce,
+			"file_key":           dbFile.SharedEncryptedFileKey,
+			"file_key_nonce":     dbFile.SharedFileKeyNonce,
+			"created_at":         dbFile.CreatedAt.Format(time.RFC3339),
+			"owner_email":        dbFile.OwnerEmail,
 		}
 	}
 

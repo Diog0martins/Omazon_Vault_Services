@@ -750,28 +750,29 @@ type SharedFilePostgres struct {
 	// The DEK re-encrypted for the recipient (from file_permission table)
 	SharedEncryptedFileKey []byte
 	SharedFileKeyNonce     []byte
+	OwnerEmail             string
 }
 
 // GetSharedFilesForUser returns all files that other users have shared with userID.
-// It joins file_permission with files to get both the file metadata and the
-// re-encrypted DEK that belongs to this specific recipient.
 func GetSharedFilesForUser(ctx context.Context, userID string) ([]SharedFilePostgres, error) {
 	query := `
-		SELECT
-			f.id,
-			f.owner_id,
-			f.parent_id,
-			f.version,
-			f.encrypted_metadata,
-			f.nonce_metadata,
-			f.created_at,
-			fp.encrypted_file_key AS shared_file_key,
-			fp.nonce_file_key     AS shared_file_key_nonce
-		FROM file_permission fp
-		JOIN files f ON fp.file_id = f.id
-		WHERE fp.user_id = $1
-		ORDER BY f.created_at DESC;
-	`
+        SELECT
+            f.id,
+            f.owner_id,
+            f.parent_id,
+            f.version,
+            f.encrypted_metadata,
+            f.nonce_metadata,
+            f.created_at,
+            fp.encrypted_file_key AS shared_file_key,
+            fp.nonce_file_key     AS shared_file_key_nonce,
+            u.email               AS owner_email
+        FROM file_permission fp
+        JOIN files f ON fp.file_id = f.id
+        JOIN users u ON f.owner_id = u.id
+        WHERE fp.user_id = $1
+        ORDER BY f.created_at DESC;
+    `
 
 	rows, err := DBConn.QueryContext(ctx, query, userID)
 	if err != nil {
@@ -792,6 +793,7 @@ func GetSharedFilesForUser(ctx context.Context, userID string) ([]SharedFilePost
 			&f.CreatedAt,
 			&f.SharedEncryptedFileKey,
 			&f.SharedFileKeyNonce,
+			&f.OwnerEmail, // NOVO: Scan do email
 		)
 		if err != nil {
 			return nil, err
@@ -800,4 +802,37 @@ func GetSharedFilesForUser(ctx context.Context, userID string) ([]SharedFilePost
 	}
 
 	return files, rows.Err()
+}
+
+type PublicLinkMetadataPostgres struct {
+	EncryptedFileKey  []byte
+	FileKeyNonce      []byte
+	EncryptedMetadata []byte
+	MetadataNonce     []byte
+	OwnerEmail        string
+}
+
+// GetPublicLinkMetadataDB retrieves only the metadata and keys for a public link
+func GetPublicLinkMetadataDB(ctx context.Context, linkID string) (PublicLinkMetadataPostgres, error) {
+	query := `
+        SELECT
+            sl.encrypted_file_key,
+            sl.nonce_file_key,
+            f.encrypted_metadata,
+            f.nonce_metadata,
+            u.email
+        FROM share_links sl
+        JOIN files f ON sl.file_id = f.id
+        JOIN users u ON f.owner_id = u.id
+        WHERE sl.id = $1;
+    `
+	var m PublicLinkMetadataPostgres
+	err := DBConn.QueryRowContext(ctx, query, linkID).Scan(
+		&m.EncryptedFileKey,
+		&m.FileKeyNonce,
+		&m.EncryptedMetadata,
+		&m.MetadataNonce,
+		&m.OwnerEmail,
+	)
+	return m, err
 }

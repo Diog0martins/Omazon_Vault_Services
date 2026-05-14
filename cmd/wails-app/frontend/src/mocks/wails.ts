@@ -221,5 +221,17 @@ export const mockApp: WailsAppAPI = {
     await wait(1500)
     return `/mock/downloads/public_file_${Date.now()}.txt`
   },
+  GetPublicLinkMetadata: async (url: string) => {
+    await wait(800)
+    
+    return {
+      id: "mock-public-id-123",
+      name: "public_file.pdf",
+      size: 3456789,
+      createdAt: new Date().toISOString(),
+      ownerEmail: "owner@omazon.com",
+      mimeType: "application/pdf"
+    }
+  },
 }
 

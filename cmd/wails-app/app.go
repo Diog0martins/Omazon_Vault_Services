@@ -343,6 +343,7 @@ type serverFileInfo struct {
 	FileKeyNonce      []byte `json:"file_key_nonce"`
 	EncryptedMetadata []byte `json:"encrypted_metadata"`
 	CreatedAt         string `json:"created_at"`
+	OwnerEmail        string `json:"owner_email"`
 }
 
 // fileMetadata mirrors the CLI's FileMetadata struct
@@ -433,10 +434,11 @@ func (a *App) decryptFileList(raw map[string]serverFileInfo, shared bool) []Vaul
 
 	for id, info := range raw {
 		vf := VaultFile{
-			ID:        id,
-			CreatedAt: info.CreatedAt,
-			Shared:    shared,
-			Version:   info.Version,
+			ID:         id,
+			CreatedAt:  info.CreatedAt,
+			Shared:     shared,
+			Version:    info.Version,
+			OwnerEmail: info.OwnerEmail,
 		}
 
 		dek, err := crypto.DecryptDEKWithPrivateKey(info.FileKey, info.FileKeyNonce, a.privKey)
@@ -1294,4 +1296,65 @@ func (a *App) DownloadPublicLink(linkURL string) (string, error) {
 
 	a.emitProgress(publicLinkID, fileName, "done", 1)
 	return savePath, nil
+}
+
+// GetPublicLinkMetadata gets and decyphers public file metadata
+func (a *App) GetPublicLinkMetadata(linkURL string) (VaultFile, error) {
+	if err := a.requireUnlocked(); err != nil {
+		return VaultFile{}, err
+	}
+
+	prefix := "omazon://public/"
+	if !strings.HasPrefix(linkURL, prefix) {
+		return VaultFile{}, fmt.Errorf("formato de link inválido")
+	}
+	parts := strings.Split(strings.TrimPrefix(linkURL, prefix), "#")
+	if len(parts) != 2 {
+		return VaultFile{}, fmt.Errorf("link corrompido")
+	}
+
+	publicLinkID := parts[0]
+	tokenBase64 := parts[1]
+	publicToken, _ := base64.URLEncoding.DecodeString(tokenBase64)
+
+	resp, err := (&http.Client{}).Get(apiBase + "/api/public-links/" + publicLinkID + "/metadata")
+	if err != nil {
+		return VaultFile{}, err
+	}
+	defer resp.Body.Close()
+
+	var metaResp struct {
+		FileKey           string `json:"file_key"`
+		FileKeyNonce      string `json:"file_key_nonce"`
+		EncryptedMetadata string `json:"encrypted_metadata"`
+		MetadataNonce     string `json:"metadata_nonce"`
+		OwnerEmail        string `json:"owner_email"`
+	}
+	json.NewDecoder(resp.Body).Decode(&metaResp)
+
+	encDEK, _ := base64.StdEncoding.DecodeString(metaResp.FileKey)
+	dekNonce, _ := base64.StdEncoding.DecodeString(metaResp.FileKeyNonce)
+	aead, _ := chacha20poly1305.NewX(publicToken)
+	dek, err := aead.Open(nil, dekNonce, encDEK, nil)
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("falha ao decifrar chave")
+	}
+
+	var vf VaultFile
+	vf.ID = publicLinkID
+	vf.OwnerEmail = metaResp.OwnerEmail
+	vf.CreatedAt = time.Now().Format(time.RFC3339)
+
+	metaBytes, _ := base64.StdEncoding.DecodeString(metaResp.EncryptedMetadata)
+	metaNonceBytes, _ := base64.StdEncoding.DecodeString(metaResp.MetadataNonce)
+
+	if plainMeta, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek); err == nil {
+		var meta fileMetadata
+		if json.Unmarshal(plainMeta, &meta) == nil {
+			vf.Name = meta.FileName
+			vf.Size = meta.FileSize
+		}
+	}
+
+	return vf, nil
 }

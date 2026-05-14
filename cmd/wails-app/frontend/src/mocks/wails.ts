@@ -217,4 +217,9 @@ export const mockApp: WailsAppAPI = {
       url: `omazon://public/${fileId.slice(0, 8)}#${token}`,
     }
   },
+  DownloadPublicLink: async (url: string) => {
+    await wait(1500)
+    return `/mock/downloads/public_file_${Date.now()}.txt`
+  },
 }
+

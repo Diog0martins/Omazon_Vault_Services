@@ -290,11 +290,14 @@ func (a *App) UnlockVaultFirstTime(vaultPassword string) (SessionStatus, error) 
 
 	a.masterKey = masterKey
 	a.privKey = priv
+	email := parseEmailFromJWT(creds.Token)
+	expiresAt := parseExpiryFromJWT(creds.Token)
 
 	return SessionStatus{
 		Authenticated: true,
 		Unlocked:      true,
-		Email:         a.email,
+		Email:         email,
+		ExpiresAt:     expiresAt,
 		Role:          a.role,
 	}, nil
 }
@@ -1140,4 +1143,136 @@ func (a *App) checkResponseAuth(statusCode int) error {
 		return fmt.Errorf("session expired — please log in again")
 	}
 	return nil
+}
+
+// DownloadPublicLink parses an anonymous link, fetches the public file, and decrypts it.
+func (a *App) DownloadPublicLink(linkURL string) (string, error) {
+	if err := a.requireUnlocked(); err != nil {
+		return "", err
+	}
+
+	// 1. Parse the omazon link
+	if !strings.HasPrefix(linkURL, "omazon://public/") {
+		return "", fmt.Errorf("invalid public link format")
+	}
+
+	parts := strings.Split(strings.TrimPrefix(linkURL, "omazon://public/"), "#")
+	if len(parts) != 2 {
+		return "", fmt.Errorf("invalid public link format (missing token)")
+	}
+
+	publicLinkID := parts[0]
+	tokenBase64 := parts[1]
+
+	publicToken, err := base64.URLEncoding.DecodeString(tokenBase64)
+	if err != nil {
+		return "", fmt.Errorf("invalid token encoding: %v", err)
+	}
+
+	a.emitProgress(publicLinkID, publicLinkID, "downloading", 0)
+
+	// 2. Fetch from the public endpoint
+	req, _ := http.NewRequest("GET", apiBase+"/api/public-links/"+publicLinkID, nil)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("network error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("server error: status %d", resp.StatusCode)
+	}
+
+	var dlResp struct {
+		PublicEncryptedDEK string `json:"public_encrypted_dek"`
+		PublicDEKNonce     string `json:"public_dek_nonce"`
+		EncryptedMetadata  string `json:"encrypted_metadata"`
+		MetadataNonce      string `json:"metadata_nonce"`
+		Chunks             []struct {
+			EncryptedChunkData string `json:"encrypted_chunk_data"`
+			Nonce              string `json:"nonce"`
+		} `json:"file_data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&dlResp); err != nil {
+		return "", fmt.Errorf("failed to parse server response: %w", err)
+	}
+
+	// 3. Decrypt the DEK using the Token from the link (XChaCha20Poly1305)
+	encDEK, _ := base64.StdEncoding.DecodeString(dlResp.PublicEncryptedDEK)
+	dekNonce, _ := base64.StdEncoding.DecodeString(dlResp.PublicDEKNonce)
+
+	aead, err := chacha20poly1305.NewX(publicToken)
+	if err != nil {
+		return "", fmt.Errorf("failed to initialize cipher: %w", err)
+	}
+
+	dek, err := aead.Open(nil, dekNonce, encDEK, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to decrypt file key (invalid link or token)")
+	}
+
+	// 4. Decrypt metadata
+	fileName := "shared_file_" + publicLinkID
+	metaBytes, _ := base64.StdEncoding.DecodeString(dlResp.EncryptedMetadata)
+	metaNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.MetadataNonce)
+	if plainMeta, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek); err == nil {
+		var meta fileMetadata
+		if json.Unmarshal(plainMeta, &meta) == nil && meta.FileName != "" {
+			fileName = meta.FileName
+		}
+	}
+
+	// 5. Open native save dialog
+	savePath, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
+		Title:           "Save decrypted public file as...",
+		DefaultFilename: fileName,
+	})
+	if err != nil || savePath == "" {
+		return "", fmt.Errorf("download cancelled")
+	}
+
+	outFile, err := os.Create(savePath) // #nosec G304
+	if err != nil {
+		return "", fmt.Errorf("cannot create output file: %w", err)
+	}
+	defer outFile.Close()
+
+	a.emitProgress(publicLinkID, fileName, "decrypting", 0)
+
+	// 6. Decrypt and write chunks
+	const maxBlockSize = 1024 * 1024
+	const headerSize = 5
+	const footerSize = 4
+	const dataSize = maxBlockSize - headerSize - footerSize
+
+	for i, chunk := range dlResp.Chunks {
+		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunk.EncryptedChunkData)
+		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunk.Nonce)
+
+		decrypted, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
+		if err != nil || len(decrypted) < maxBlockSize {
+			continue
+		}
+
+		realIndex := binary.BigEndian.Uint32(decrypted[0:4])
+		if decrypted[4] == 1 { // Skip dummy chunks
+			continue
+		}
+
+		paddingSize := int(binary.BigEndian.Uint32(decrypted[maxBlockSize-4:]))
+		realDataSize := dataSize - paddingSize
+		if realDataSize < 0 || realDataSize > dataSize {
+			realDataSize = 0
+		}
+
+		realData := decrypted[headerSize : headerSize+realDataSize]
+		offset := int64(realIndex) * int64(dataSize)
+		outFile.WriteAt(realData, offset)
+
+		progress := float64(i+1) / float64(len(dlResp.Chunks))
+		a.emitProgress(publicLinkID, fileName, "decrypting", progress)
+	}
+
+	a.emitProgress(publicLinkID, fileName, "done", 1)
+	return savePath, nil
 }

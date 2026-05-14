@@ -743,3 +743,61 @@ func GetAffectedFilesForDelete(ctx context.Context, fileID string) ([]string, er
 	}
 	return affectedIDs, nil
 }
+
+// SharedFilePostgres extends FilePostgres with the shared DEK fields.
+type SharedFilePostgres struct {
+	FilePostgres
+	// The DEK re-encrypted for the recipient (from file_permission table)
+	SharedEncryptedFileKey []byte
+	SharedFileKeyNonce     []byte
+}
+
+// GetSharedFilesForUser returns all files that other users have shared with userID.
+// It joins file_permission with files to get both the file metadata and the
+// re-encrypted DEK that belongs to this specific recipient.
+func GetSharedFilesForUser(ctx context.Context, userID string) ([]SharedFilePostgres, error) {
+	query := `
+		SELECT
+			f.id,
+			f.owner_id,
+			f.parent_id,
+			f.version,
+			f.encrypted_metadata,
+			f.nonce_metadata,
+			f.created_at,
+			fp.encrypted_file_key AS shared_file_key,
+			fp.nonce_file_key     AS shared_file_key_nonce
+		FROM file_permission fp
+		JOIN files f ON fp.file_id = f.id
+		WHERE fp.user_id = $1
+		ORDER BY f.created_at DESC;
+	`
+
+	rows, err := DBConn.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var files []SharedFilePostgres
+	for rows.Next() {
+		var f SharedFilePostgres
+		err := rows.Scan(
+			&f.ID,
+			&f.OwnerID,
+			&f.ParentID,
+			&f.Version,
+			&f.EncryptedMetadata,
+			&f.Metadata_nonce,
+			&f.CreatedAt,
+			&f.SharedEncryptedFileKey,
+			&f.SharedFileKeyNonce,
+		)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+
+	return files, rows.Err()
+}

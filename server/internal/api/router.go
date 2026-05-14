@@ -67,6 +67,9 @@ func Router() *gin.Engine {
 	// File listing
 	protected.GET("/files", file.ListFiles)
 
+	// Shared files listing (files others have shared with you)
+	protected.GET("/files/shared", file.ListSharedFiles)
+
 	// File versions listing
 	protected.GET("/files/:id/versions", file.ListFileVersions)
 

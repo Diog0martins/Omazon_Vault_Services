@@ -10,13 +10,12 @@ import (
 	"io"
 	mathRand "math/rand"
 	"net/http"
-	"os"
-	"strings"
-	"time"
-
 	"omazon-vault-services/cli/pkg/api"
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
+	"os"
+	"strings"
+	"time"
 
 	"github.com/sqweek/dialog"
 )

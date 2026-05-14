@@ -14,7 +14,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+#lib/
 lib64/
 parts/
 sdist/
@@ -136,8 +136,10 @@ celerybeat.pid
 
 # Environments
 .env
+.env.*
+!.env.template
 .envrc
-.venv
+.venv/
 env/
 venv/
 ENV/
@@ -206,6 +208,61 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# Others
+# Go build/test artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.prof
+*.cover
+
+# Wails build artifacts
+cmd/wails-app/build/bin/
+cmd/wails-app/build/obj/
+cmd/wails-app/build/darwin/
+cmd/wails-app/build/windows/
+cmd/wails-app/build/linux/
+
+# Node dependencies
+node_modules/
+cmd/wails-app/node_modules/
+cmd/wails-app/frontend/node_modules/
+
+# Frontend build/cache
+cmd/wails-app/frontend/dist/
+cmd/wails-app/frontend/dist-tsc/
+cmd/wails-app/frontend/.vite/
+cmd/wails-app/frontend/.eslintcache
+*.tsbuildinfo
+
+# Local data / credentials / generated reports
 repomix-output.xml
 credentials/
+logs/
+*.log
+
+# Local database/storage volumes
+data/
+uploads/
+minio-data/
+postgres-data/
+
+# Private keys / certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE/editor
+.idea/
+.vscode/
+*.swp
+*.swo

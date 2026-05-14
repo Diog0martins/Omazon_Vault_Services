@@ -66,8 +66,8 @@ func HandleLogin(c *gin.Context) {
 
 	state := base64.URLEncoding.EncodeToString(b)
 
-	c.SetCookie("oauth_state", state, 300, "/", "localhost", false, true)
-	c.SetCookie("cli_info", cliPort+"|"+cliState, 300, "/", "localhost", false, true)
+	c.SetCookie("oauth_state", state, 300, "/", "", false, true)
+	c.SetCookie("cli_info", cliPort+"|"+cliState, 300, "/", "", false, true)
 
 	url := oauth2Config.AuthCodeURL(state)
 	c.Redirect(http.StatusTemporaryRedirect, url)

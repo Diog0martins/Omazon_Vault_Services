@@ -57,6 +57,25 @@ func GetSessionToken() string {
 	return creds.Token
 }
 
+func SaveSessionToken(newToken string) error {
+	// 1. Load the current credentials
+	creds, err := loadFromKeyring()
+	if err != nil {
+		return fmt.Errorf("could not load session to update token: %w", err)
+	}
+
+	// 2. Update only the token field
+	creds.Token = newToken
+
+	// 3. Save the modified credentials back to the keyring
+	err = saveToKeyring(creds)
+	if err != nil {
+		return fmt.Errorf("failed to save updated token: %w", err)
+	}
+
+	return nil
+}
+
 func Logout() {
 	err := keyring.Delete(keyringService, keyringUser)
 	if err != nil {

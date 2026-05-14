@@ -343,6 +343,7 @@ type serverFileInfo struct {
 	FileKeyNonce      []byte `json:"file_key_nonce"`
 	EncryptedMetadata []byte `json:"encrypted_metadata"`
 	CreatedAt         string `json:"created_at"`
+	OwnerEmail        string `json:"owner_email"`
 }
 
 // fileMetadata mirrors the CLI's FileMetadata struct
@@ -433,10 +434,11 @@ func (a *App) decryptFileList(raw map[string]serverFileInfo, shared bool) []Vaul
 
 	for id, info := range raw {
 		vf := VaultFile{
-			ID:        id,
-			CreatedAt: info.CreatedAt,
-			Shared:    shared,
-			Version:   info.Version,
+			ID:         id,
+			CreatedAt:  info.CreatedAt,
+			Shared:     shared,
+			Version:    info.Version,
+			OwnerEmail: info.OwnerEmail,
 		}
 
 		dek, err := crypto.DecryptDEKWithPrivateKey(info.FileKey, info.FileKeyNonce, a.privKey)

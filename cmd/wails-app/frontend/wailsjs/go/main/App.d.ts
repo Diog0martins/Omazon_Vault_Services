@@ -8,6 +8,8 @@ export function DeleteFile(arg1:string):Promise<void>;
 
 export function DownloadFile(arg1:string):Promise<string>;
 
+export function DownloadPublicLink(arg1:string):Promise<string>;
+
 export function GetSessionStatus():Promise<main.SessionStatus>;
 
 export function ListFileVersions(arg1:string):Promise<Array<main.FileVersion>>;

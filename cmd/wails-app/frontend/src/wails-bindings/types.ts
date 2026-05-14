@@ -28,6 +28,8 @@ export interface VaultFile {
   ownerEmail?: string
   /** File version number (1 = original, 2+ = re-upload). */
   version?: number
+  isPublicLink?: boolean 
+  url?: string
 }
 
 export interface FileVersion {
@@ -87,6 +89,7 @@ export interface WailsAppAPI {
   // -------- Sharing --------
   ShareWithUser: (fileId: string, recipientEmail: string) => Promise<void>
   CreatePublicLink: (fileId: string) => Promise<PublicLink>
+  DownloadPublicLink(url: string): Promise<string>
   
    /** Used during first-time registration — generates and stores keys. */
   UnlockVaultFirstTime: (vaultPassword: string) => Promise<SessionStatus>

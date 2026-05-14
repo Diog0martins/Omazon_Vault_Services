@@ -15,6 +15,7 @@ import (
 	"omazon-vault-services/cli/pkg/auth"
 	"omazon-vault-services/cli/pkg/crypto"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -290,11 +291,14 @@ func (a *App) UnlockVaultFirstTime(vaultPassword string) (SessionStatus, error) 
 
 	a.masterKey = masterKey
 	a.privKey = priv
+	email := parseEmailFromJWT(creds.Token)
+	expiresAt := parseExpiryFromJWT(creds.Token)
 
 	return SessionStatus{
 		Authenticated: true,
 		Unlocked:      true,
-		Email:         a.email,
+		Email:         email,
+		ExpiresAt:     expiresAt,
 		Role:          a.role,
 	}, nil
 }
@@ -1140,4 +1144,154 @@ func (a *App) checkResponseAuth(statusCode int) error {
 		return fmt.Errorf("session expired — please log in again")
 	}
 	return nil
+}
+
+// DownloadPublicLink parses an anonymous link, fetches the public file, and decrypts it.
+func (a *App) DownloadPublicLink(linkURL string) (string, error) {
+	if err := a.requireUnlocked(); err != nil {
+		return "", err
+	}
+
+	prefix := "omazon://public/"
+	if !strings.HasPrefix(linkURL, prefix) {
+		return "", fmt.Errorf("invalid public link format")
+	}
+
+	pathAndFragment := strings.TrimPrefix(linkURL, prefix)
+	parts := strings.Split(pathAndFragment, "#")
+	if len(parts) != 2 {
+		return "", fmt.Errorf("corrupted link")
+	}
+
+	publicLinkID := parts[0]
+	tokenBase64 := parts[1]
+
+	publicToken, err := base64.URLEncoding.DecodeString(tokenBase64)
+	if err != nil || len(publicToken) != 32 {
+		return "", fmt.Errorf("secret key invalid")
+	}
+
+	a.emitProgress(publicLinkID, publicLinkID, "downloading", 0)
+
+	// Fetch from the public endpoint
+	req, _ := http.NewRequest("GET", apiBase+"/api/public-links/"+publicLinkID, nil)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return "", fmt.Errorf("network error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("server error: status %d", resp.StatusCode)
+	}
+
+	// Using the struct mapping that matches your new CLI implementation
+	var dlResp struct {
+		FileKey           string `json:"file_key"`
+		FileKeyNonce      string `json:"file_key_nonce"`
+		EncryptedMetadata string `json:"encrypted_metadata"`
+		MetadataNonce     string `json:"metadata_nonce"`
+		Chunks            []struct {
+			EncryptedChunkData string `json:"encrypted_chunk_data"`
+			Nonce              string `json:"nonce"`
+		} `json:"file_data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&dlResp); err != nil {
+		return "", fmt.Errorf("failed to parse server response: %w", err)
+	}
+
+	dekEncBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKey)
+	dekNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.FileKeyNonce)
+
+	aead, err := chacha20poly1305.NewX(publicToken)
+	if err != nil {
+		return "", fmt.Errorf("failed to initialize cipher: %w", err)
+	}
+
+	dek, err := aead.Open(nil, dekNonceBytes, dekEncBytes, nil)
+	if err != nil {
+		return "", fmt.Errorf("error decrypting file key")
+	}
+
+	// Decrypt metadata to get filename
+	fileName := "shared_file_" + publicLinkID
+	metaBytes, _ := base64.StdEncoding.DecodeString(dlResp.EncryptedMetadata)
+	metaNonceBytes, _ := base64.StdEncoding.DecodeString(dlResp.MetadataNonce)
+	if plainMeta, err := crypto.DecryptFileContent(metaBytes, metaNonceBytes, dek); err == nil {
+		var meta fileMetadata
+		if json.Unmarshal(plainMeta, &meta) == nil && meta.FileName != "" {
+			fileName = meta.FileName
+		}
+	}
+
+	// Open native save dialog
+	savePath, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
+		Title:           "Save decrypted public file as...",
+		DefaultFilename: fileName,
+	})
+	if err != nil || savePath == "" {
+		return "", fmt.Errorf("download cancelled")
+	}
+
+	outFile, err := os.Create(savePath) // #nosec G304
+	if err != nil {
+		return "", fmt.Errorf("cannot create output file: %w", err)
+	}
+	defer outFile.Close()
+
+	a.emitProgress(publicLinkID, fileName, "decrypting", 0)
+
+	// Block processing logic matching CLI
+	type validBlock struct {
+		index uint32
+		data  []byte
+	}
+	var fileBlocks []validBlock
+
+	for i, chunkData := range dlResp.Chunks {
+		chunkEncBytes, _ := base64.StdEncoding.DecodeString(chunkData.EncryptedChunkData)
+		chunkNonceBytes, _ := base64.StdEncoding.DecodeString(chunkData.Nonce)
+
+		decryptedChunk, err := crypto.DecryptFileContent(chunkEncBytes, chunkNonceBytes, dek)
+		if err != nil {
+			return "", fmt.Errorf("chunk error %d", i+1)
+		}
+
+		if decryptedChunk[4] == 1 { // Dummy chunk
+			continue
+		}
+
+		chunkIndex := binary.BigEndian.Uint32(decryptedChunk[0:4])
+		paddingSize := binary.BigEndian.Uint32(decryptedChunk[len(decryptedChunk)-4:])
+
+		endOfDataIndex := len(decryptedChunk) - 4 - int(paddingSize)
+		if endOfDataIndex < 5 || endOfDataIndex > len(decryptedChunk) {
+			return "", fmt.Errorf("corrupt chunk padding at index %d", i+1)
+		}
+
+		realData := decryptedChunk[5:endOfDataIndex]
+
+		fileBlocks = append(fileBlocks, validBlock{
+			index: chunkIndex,
+			data:  realData,
+		})
+
+		progress := float64(i+1) / float64(len(dlResp.Chunks))
+		a.emitProgress(publicLinkID, fileName, "decrypting", progress)
+	}
+
+	// Sort blocks (Better alternative to CLI's Bubble Sort)
+	sort.Slice(fileBlocks, func(i, j int) bool {
+		return fileBlocks[i].index < fileBlocks[j].index
+	})
+
+	// Write sequentially
+	for _, block := range fileBlocks {
+		if _, err := outFile.Write(block.data); err != nil {
+			return "", fmt.Errorf("error writing file: %w", err)
+		}
+	}
+
+	a.emitProgress(publicLinkID, fileName, "done", 1)
+	return savePath, nil
 }

@@ -14,6 +14,10 @@ export function DownloadFile(arg1) {
   return window['go']['main']['App']['DownloadFile'](arg1);
 }
 
+export function DownloadPublicLink(arg1) {
+  return window['go']['main']['App']['DownloadPublicLink'](arg1);
+}
+
 export function GetSessionStatus() {
   return window['go']['main']['App']['GetSessionStatus']();
 }

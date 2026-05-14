@@ -79,6 +79,9 @@ func Router() *gin.Engine {
 	// File downloading
 	protected.DELETE("/files/:id", RequireFilePermission("OWNER"), file.DeleteFile)
 
+	// Public Link File Metadata
+	r.GET("/api/public-links/:id/metadata", file.GetPublicLinkMetadata)
+
 	//Get public Key of a user
 	protected.GET("/users/:email/public-key", file.GetPublicKeyByEmail)
 

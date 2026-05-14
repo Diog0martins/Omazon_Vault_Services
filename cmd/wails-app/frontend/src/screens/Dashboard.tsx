@@ -101,28 +101,30 @@ export function Dashboard({ session, onSessionChange, onLogout }: Props) {
     }
   }, [])
 
-  const handleAddPublicLink = useCallback(() => {
-    const url = window.prompt("Paste the Omazon Public Link (omazon://public/...):")
+  const handleAddPublicLink = useCallback(async () => {
+    const url = window.prompt("Paste the public link (omazon://public/...):")
     if (!url) return
-    if (!url.startsWith("omazon://public/")) {
-      toast.error("Invalid link format. Must start with omazon://public/")
-      return
-    }
 
-    const parts = url.replace("omazon://public/", "").split("#")
-    const newFile: VaultFile = {
-      id: parts[0] || "unknown",
-      name: `Public Link: ${parts[0].substring(0, 8)}...`,
-      size: 0,
-      createdAt: new Date().toISOString(),
-      shared: true,
-      ownerEmail: "Public Link",
-      isPublicLink: true,
-      url: url,
-    }
+    setLoading(true)
+    try {
+      const fileData = await WailsApp.GetPublicLinkMetadata(url)
+      
+      const newFile: VaultFile = {
+        ...fileData,
+        shared: true,
+        isPublicLink: true,
+        url: url,
+      }
 
-    setImportedLinks((prev) => [newFile, ...prev.filter(f => f.id !== newFile.id)])
-    toast.success("Public link added to your shared files!")
+      setImportedLinks((prev) => [newFile, ...prev.filter(f => f.id !== newFile.id)])
+      toast.success("Public Link added with success!")
+    } catch (err) {
+      toast.error("Error loading link", {
+        description: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   const handleDownload = useCallback(async (file: VaultFile) => {

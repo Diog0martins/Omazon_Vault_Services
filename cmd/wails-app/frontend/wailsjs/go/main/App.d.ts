@@ -10,6 +10,8 @@ export function DownloadFile(arg1:string):Promise<string>;
 
 export function DownloadPublicLink(arg1:string):Promise<string>;
 
+export function GetPublicLinkMetadata(arg1:string):Promise<main.VaultFile>;
+
 export function GetSessionStatus():Promise<main.SessionStatus>;
 
 export function ListFileVersions(arg1:string):Promise<Array<main.FileVersion>>;

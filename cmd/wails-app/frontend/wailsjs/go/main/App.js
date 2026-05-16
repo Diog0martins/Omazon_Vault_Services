@@ -18,6 +18,10 @@ export function DownloadPublicLink(arg1) {
   return window['go']['main']['App']['DownloadPublicLink'](arg1);
 }
 
+export function GetPublicLinkMetadata(arg1) {
+  return window['go']['main']['App']['GetPublicLinkMetadata'](arg1);
+}
+
 export function GetSessionStatus() {
   return window['go']['main']['App']['GetSessionStatus']();
 }

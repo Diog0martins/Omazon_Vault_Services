@@ -90,6 +90,7 @@ export interface WailsAppAPI {
   ShareWithUser: (fileId: string, recipientEmail: string) => Promise<void>
   CreatePublicLink: (fileId: string) => Promise<PublicLink>
   DownloadPublicLink(url: string): Promise<string>
+  GetPublicLinkMetadata(url: string): Promise<VaultFile>
   
    /** Used during first-time registration — generates and stores keys. */
   UnlockVaultFirstTime: (vaultPassword: string) => Promise<SessionStatus>

@@ -96,3 +96,25 @@ func HandlePublicShare(c *gin.Context) {
 		"message":        "Link generated successfully!",
 	})
 }
+
+func GetPublicLinkMetadata(c *gin.Context) {
+	linkID := c.Param("id")
+	if linkID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing link ID"})
+		return
+	}
+
+	meta, err := database.GetPublicLinkMetadataDB(c.Request.Context(), linkID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Public link not found or expired"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"file_key":           base64.StdEncoding.EncodeToString(meta.EncryptedFileKey),
+		"file_key_nonce":     base64.StdEncoding.EncodeToString(meta.FileKeyNonce),
+		"encrypted_metadata": base64.StdEncoding.EncodeToString(meta.EncryptedMetadata),
+		"metadata_nonce":     base64.StdEncoding.EncodeToString(meta.MetadataNonce),
+		"owner_email":        meta.OwnerEmail,
+	})
+}

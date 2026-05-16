@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,7 +28,7 @@ var apiBase = func() string {
 	if v := os.Getenv("VAULT_API_URL"); v != "" {
 		return strings.TrimRight(v, "/")
 	}
-	return "http://localhost:8080"
+	return "https://culprit-drainage-preacher.ngrok-free.dev"
 }()
 
 // App is the single struct bound into the JS runtime via Wails.
@@ -547,6 +548,11 @@ func (a *App) UploadFile() (VaultFile, error) {
 		copy(block[5:5+bytesRead], buffer[:bytesRead])
 
 		paddingUsed := dataSize - bytesRead
+
+		if paddingUsed < 0 || int64(paddingUsed) > math.MaxUint32 {
+			return VaultFile{}, fmt.Errorf("padding size out of bounds")
+		}
+
 		if paddingUsed > 0 {
 			if _, err := cryptoRand.Read(block[5+bytesRead : maxBlockSize-4]); err != nil {
 				return VaultFile{}, fmt.Errorf("padding generation failed: %w", err)

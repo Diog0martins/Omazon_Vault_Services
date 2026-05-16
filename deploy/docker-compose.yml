@@ -1,18 +1,21 @@
 version: '3.8'
 
 services:
+
   # 1. Relational Database(PostgreSQL)[Metadata] 
   db:
     image: postgres:16-alpine
     container_name: storage_db
     environment:
       POSTGRES_USER: ${DB_USER:-admin}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-SuperSecretPassword123}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password123}
       POSTGRES_DB: ${DB_NAME:-storage_metadata}
     ports:
       - "5433:5432"
     volumes:
       - db_data:/var/lib/postgresql/data 
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   # 2. MinIO (Local S3 Server)[Data]
@@ -21,13 +24,33 @@ services:
     container_name: storage_s3
     environment:
       MINIO_ROOT_USER: ${MINIO_USER:-admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-SuperSecretPassword123}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-password123}
     command: server /data --console-address ":9001"
     ports:
       - "9000:9000" 
       - "9001:9001" 
     volumes:
       - s3_data:/data 
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    
+  # 3. API Server (Backend)
+  api:
+    build:
+      context: ../
+      dockerfile: server/Dockerfile
+    container_name: vault_api
+    env_file:
+      - ../.env
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+      - s3
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     restart: unless-stopped
 
 volumes:

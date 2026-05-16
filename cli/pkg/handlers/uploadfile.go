@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"bufio"
+	"crypto/rand"
 	cryptoRand "crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"math/big"
 	mathRand "math/rand"
 	"net/http"
 	"omazon-vault-services/cli/pkg/api"
@@ -216,9 +219,16 @@ func UploadFile() {
 		copy(block[5:5+bytesRead], buffer[:bytesRead])
 
 		paddingUsed := dataSize - bytesRead
+
+		if paddingUsed < 0 || int64(paddingUsed) > math.MaxUint32 {
+			fmt.Println("padding size out of bounds")
+			return
+		}
+
 		if paddingUsed > 0 {
 			cryptoRand.Read(block[5+bytesRead : maxBlockSize-4])
 		}
+
 		binary.BigEndian.PutUint32(block[maxBlockSize-4:], uint32(paddingUsed))
 
 		encryptedChunk, chunkNonce, _ := crypto.EncryptFileContent(block, dek)
@@ -236,7 +246,13 @@ func UploadFile() {
 		chunkIndex++
 	}
 
-	numDummies := mathRand.Intn(4) + 2
+	n, err := rand.Int(rand.Reader, big.NewInt(4))
+	if err != nil {
+		fmt.Printf("failed to generate random number: %v", err)
+		return
+	}
+
+	numDummies := int(n.Int64()) + 2
 	for i := 0; i < numDummies; i++ {
 		block := make([]byte, maxBlockSize)
 		cryptoRand.Read(block)

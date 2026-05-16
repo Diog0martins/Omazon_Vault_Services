@@ -18,6 +18,7 @@ Before you begin, ensure you have the following installed on your system:
 
 - **Go:** Version 1.26 or higher
 - **Docker:** Docker Engine and Docker Compose
+- **Wails CLI:** For building and running the Desktop Frontend (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`)
 - **Git:** For version control
 - **Google Cloud Console Account:** To generate OIDC credentials (Client ID and Secret)
 
@@ -33,15 +34,15 @@ GOOGLE_CLIENT_ID="your-google-client-id.apps.googleusercontent.com"
 GOOGLE_CLIENT_SECRET="your-google-client-secret"
 GOOGLE_REDIRECT_URL="http://localhost:8080/auth/callback"
 
-# Database Configuration (PostgreSQL)
-DB_HOST="127.0.0.1"
-DB_PORT="5433"
+# Database Configuration (PostgreSQL) - Configured for Docker Networking
+DB_HOST="db"
+DB_PORT="5432"
 DB_USER="admin"
 DB_PASSWORD="your-secure-db-password"
 DB_NAME="storage_metadata"
 
-# Storage Configuration (MinIO)
-MINIO_ENDPOINT="localhost:9000"
+# Storage Configuration (MinIO) - Configured for Docker Networking
+MINIO_ENDPOINT="s3:9000"
 MINIO_USER="admin"
 MINIO_PASSWORD="your-secure-minio-password"
 MINIO_USE_SSL="false"
@@ -49,53 +50,85 @@ MINIO_BUCKET="bucket-name"
 
 # API Server Configuration
 PORT="8080"
+
 ```
 
-_NOTE: Ensure your passwords match in the `.env` file before starting the Docker containers for the first time._
+*NOTE: Ensure your passwords match in the `.env` file before starting the Docker containers for the first time.*
 
 ---
 
 ## 💻 Usage
 
-To run the system, you must start the components in the specific order: **Containers** $\rightarrow$ **Server** $\rightarrow$ **Client**.
+To run the system, you must start the backend server infrastructure first, followed by your preferred client (CLI or Desktop GUI).
 
-### 1\. Start the Infrastructure (Docker)
+### 1. Start the Backend Infrastructure & API Server (Docker)
 
-Initialize the PostgreSQL database and MinIO storage containers. Ensure your Docker daemon is running.
+Initialize the PostgreSQL database, MinIO storage, and the Go API Server in one simple command. Ensure your Docker daemon is running.
 
 ```bash
 # Clean up any existing volumes (optional, for a fresh start)
-docker-compose -f deploy/docker-compose.yml down -v
+docker compose -f deploy/docker-compose.yml down -v
+
 ```
 
 ```bash
-# Start the containers in detached mode using the .env file
-docker-compose --env-file .env -f deploy/docker-compose.yml up -d
+# Build and start all containers in detached mode using the .env file
+docker compose -f deploy/docker-compose.yml up -d --build
+
 ```
 
-### 2\. Start the API Server
+You can verify that everything is running smoothly by checking the logs: `docker logs vault_api`.
 
-Once the containers are up and running, start the Go backend server. The server will automatically connect to the database, verify the schema, and connect to MinIO.
+### 2. Start the Client
+
+You can interact with the Vault using either the interactive Command Line Interface (CLI) or the cross-platform Desktop Application built with Wails.
+
+#### Option A: Desktop GUI Application (Wails)
+
+The Desktop App provides a rich user interface. You can run it in development mode (with hot-reloading) or build it as a standalone native executable for your Operating System.
+
+**Run in Development Mode:**
+Navigate to the Wails application folder and start the dev server:
 
 ```bash
-go run server/cmd/api/main.go
+cd cmd/wails-app
+wails dev -tags webkit2_41
+
 ```
 
-You should see logs confirming connections to PostgreSQL and MinIO, and the server listening on port 8080.
+*(Tip: If you are using ngrok to expose your API, prepend the command with your URL: `VAULT_API_URL=https://your-ngrok-url wails dev -tags webkit2_41`)*
 
-### 3\. Start the Client (CLI)
+**Build for Production (All OS):**
+To compile the frontend into a standalone, native application executable (.exe for Windows, .app for macOS, binary for Linux):
 
-Open a new terminal window (keep the server running in the previous one). Start the interactive Command Line Interface to interact with the Vault.
+```bash
+cd cmd/wails-app
+wails build -tags webkit2_41
+
+```
+
+**Run the Compiled Binary (Linux Example):**
+Once built, you can run the application directly from the `build/bin` folder without needing the terminal or Go runtime:
+
+```bash
+./cmd/wails-app/build/bin/OmazonVault
+
+```
+
+#### Option B: Command Line Interface (CLI)
+
+Open a new terminal window at the project root. Start the interactive CLI to log into the Vault:
 
 ```bash
 go run ./cli login
+
 ```
 
 This command will trigger the Google OIDC login flow in your web browser. Upon successful authentication, return to the terminal. You will be prompted to enter your Vault Password to derive your secure Master Key in RAM.
 
 Once logged in, you will have access to the Interactive Menu:
 
-```go
+```text
 --- OMAZON VAULT ---
  1. Upload a File
  2. Download a File
@@ -108,14 +141,16 @@ Once logged in, you will have access to the Interactive Menu:
  9. Admin Panel (If authorized)
  10. Logout
 >
+
 ```
 
-### 4\. Setup Admin (Optional)
+### 3. Setup Admin (Optional)
 
-To configure the first administrative account, ensure the server is running with a valid Bootstrap Token and run the following command in a new terminal:
+To configure the first administrative account, run the following command in a new terminal:
 
 ```bash
 go run cli/main.go setup-admin
+
 ```
 
 This will prompt you for the Bootstrap Token and target email to grant Admin privileges, unlocking the Admin Panel in the interactive menu.
@@ -124,6 +159,6 @@ This will prompt you for the Bootstrap Token and target email to grant Admin pri
 
 ### 🛡️ Security Note
 
-- **Zero-Knowledge Architecture**: Your Vault Password is never sent to the server. Cryptographic keys are generated and used exclusively in your machine's RAM.
-
-- **Session Management**: Your session token and cryptographic keys are securely stored using your native OS Keyring (Windows Credential Manager, macOS Keychain, or Linux Secret Service). This ensures no sensitive data is ever written to disk in plaintext, providing enterprise-grade endpoint security.
+* **Zero-Knowledge Architecture**: Your Vault Password is never sent to the server. Cryptographic keys are generated and used exclusively in your machine's RAM.
+* **Container Security**: The deployment infrastructure is hardened using non-root containers, read-only filesystems, and temporary `tmpfs` mounts to prevent runtime privilege escalation.
+* **Session Management**: Your session token and cryptographic keys are securely stored using your native OS Keyring (Windows Credential Manager, macOS Keychain, or Linux Secret Service). This ensures no sensitive data is ever written to disk in plaintext, providing enterprise-grade endpoint security.

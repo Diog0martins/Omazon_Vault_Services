@@ -28,7 +28,8 @@ var apiBase = func() string {
 	if v := os.Getenv("VAULT_API_URL"); v != "" {
 		return strings.TrimRight(v, "/")
 	}
-	return "https://culprit-drainage-preacher.ngrok-free.dev"
+	//return "https://culprit-drainage-preacher.ngrok-free.dev"
+	return "http://localhost:8080"
 }()
 
 // App is the single struct bound into the JS runtime via Wails.
@@ -1312,22 +1313,30 @@ func (a *App) GetPublicLinkMetadata(linkURL string) (VaultFile, error) {
 
 	prefix := "omazon://public/"
 	if !strings.HasPrefix(linkURL, prefix) {
-		return VaultFile{}, fmt.Errorf("formato de link inválido")
+		return VaultFile{}, fmt.Errorf("invalid link format")
 	}
 	parts := strings.Split(strings.TrimPrefix(linkURL, prefix), "#")
 	if len(parts) != 2 {
-		return VaultFile{}, fmt.Errorf("link corrompido")
+		return VaultFile{}, fmt.Errorf("corrupted link")
 	}
 
 	publicLinkID := parts[0]
 	tokenBase64 := parts[1]
-	publicToken, _ := base64.URLEncoding.DecodeString(tokenBase64)
+	publicToken, err := base64.URLEncoding.DecodeString(tokenBase64)
+	if err != nil || len(publicToken) != 32 {
+		return VaultFile{}, fmt.Errorf("invalid link token")
+	}
 
 	resp, err := (&http.Client{}).Get(apiBase + "/api/public-links/" + publicLinkID + "/metadata")
 	if err != nil {
 		return VaultFile{}, err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return VaultFile{}, fmt.Errorf("server error (Status %d): %s", resp.StatusCode, string(bodyBytes))
+	}
 
 	var metaResp struct {
 		FileKey           string `json:"file_key"`
@@ -1338,12 +1347,20 @@ func (a *App) GetPublicLinkMetadata(linkURL string) (VaultFile, error) {
 	}
 	json.NewDecoder(resp.Body).Decode(&metaResp)
 
-	encDEK, _ := base64.StdEncoding.DecodeString(metaResp.FileKey)
-	dekNonce, _ := base64.StdEncoding.DecodeString(metaResp.FileKeyNonce)
-	aead, _ := chacha20poly1305.NewX(publicToken)
+	encDEK, err1 := base64.StdEncoding.DecodeString(metaResp.FileKey)
+	dekNonce, err2 := base64.StdEncoding.DecodeString(metaResp.FileKeyNonce)
+	if err1 != nil || err2 != nil || len(dekNonce) != 24 {
+		return VaultFile{}, fmt.Errorf("server returned invalid nonce or key")
+	}
+
+	// 3. Decifrar a DEK
+	aead, err := chacha20poly1305.NewX(publicToken)
+	if err != nil {
+		return VaultFile{}, fmt.Errorf("failed to initialize cipher: %w", err)
+	}
 	dek, err := aead.Open(nil, dekNonce, encDEK, nil)
 	if err != nil {
-		return VaultFile{}, fmt.Errorf("falha ao decifrar chave")
+		return VaultFile{}, fmt.Errorf("failed to decrypt key")
 	}
 
 	var vf VaultFile
@@ -1360,6 +1377,9 @@ func (a *App) GetPublicLinkMetadata(linkURL string) (VaultFile, error) {
 			vf.Name = meta.FileName
 			vf.Size = meta.FileSize
 		}
+	} else {
+		vf.Name = "[metadados encriptados]"
+
 	}
 
 	return vf, nil
